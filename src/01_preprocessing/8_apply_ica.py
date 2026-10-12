@@ -7,13 +7,14 @@ if str(external_path) not in sys.path:
     sys.path.append(str(external_path))
 import cleaner
 import mne
+from common import _get_epochs_fnames
 
 # %%
 
 db_path = Path("/data/project/mb_decoder/data/bids/mb_decoder")
 deriv_path = db_path / "derivatives" / "eeg_cleaner"
 
-for epochs_fname in deriv_path.glob("**/*_eeg_epo.fif"):
+for epochs_fname in _get_epochs_fnames(deriv_path):
     task = epochs_fname.name.split("_")[1].replace("task-", "")
     subject = epochs_fname.name.split("_")[0]
     print(f"Processing {subject} {task}")
