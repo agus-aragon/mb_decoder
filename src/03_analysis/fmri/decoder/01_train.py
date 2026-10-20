@@ -1,4 +1,4 @@
-# %%
+#  %%
 import re
 import logging
 import sys
@@ -21,6 +21,7 @@ from sklearn.feature_selection import SelectFromModel
 import julearn
 from julearn import run_cross_validation
 from julearn.config import set_config
+from julearn.model_selection import RepeatedContinuousStratifiedGroupKFold
 from julearn.pipeline import PipelineCreator
 from julearn.utils.logging import configure_logging, logger, raise_error
 
@@ -43,7 +44,7 @@ start_time = time.time()
 
 parser = ArgumentParser(description="Run the predictive models.")
 
-valid_targets = ["BlankvsMS", "BlankvsSleep", "ALLvsMS", "ALLvsSleep"]  # TODO
+valid_targets = ["BlankvsMS", "BlankvsSleep", "ALLvsMS", "ALLvsSleep", "BlankvsThought", "BlankvsSensation"]  # TODO
 parser.add_argument(
     "--target",
     metavar="target",
@@ -75,10 +76,20 @@ valid_models = [
     "gslinearsvm",
     "linearsvchc",
     "logithc",
+    "gslogit",
     "dummy",
     "dummy_stratified",
     "optunasvm_rbf",
     "optunasvm",
+    "ridge",
+    "gsridge",
+    "sgdenet",
+    "gssgdenet",
+    "xgb",
+    "optunaxgb",
+    "xgbes",
+    "gsxgb",
+    "gsxgbes",
 ]
 parser.add_argument(
     "--model",
@@ -616,7 +627,7 @@ scoring = [
 # Feature dimensionality reduction (optional)
 ################################################
 # TODO: will this be done by X_types automatically?
-# add here LEiDA?
+
 if dimred == "pca":
     creator.add("pca")
 elif dimred == "pca95":
@@ -651,10 +662,12 @@ elif dimred == "sfm_lasso":
 search_params = None
 
 if model_name in ["rf", "et"]:
-    creator.add(model_name, class_weight="balanced")
+    creator.add(model_name, class_weight="balanced", random_state=42)
 
 elif model_name == "svm":
-    creator.add(model_name, probability=True, class_weight="balanced")
+    creator.add(
+        model_name, probability=True, class_weight="balanced", random_state=42
+    )
 
 elif model_name == "linearsvm":
     model = LinearSVC()
@@ -677,8 +690,13 @@ elif model_name == "gsrf":
         max_features=max_features,
         n_jobs=1,
         class_weight="balanced",
+        random_state=42,
     )
-    search_params = {"kind": "grid", "scoring": "balanced_accuracy"}
+    search_params = {
+        "kind": "grid",
+        "scoring": "balanced_accuracy",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+    }
 
 elif model_name == "gset":
     n_estimators = [200, 500]
@@ -690,8 +708,13 @@ elif model_name == "gset":
         criterion=criterion,
         max_features=max_features,
         n_jobs=1,
+        random_state=42,
     )
-    search_params = {"kind": "grid", "scoring": "balanced_accuracy"}
+    search_params = {
+        "kind": "grid",
+        "scoring": "balanced_accuracy",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+    }
 
 elif model_name == "gssvm":
     creator.add(
@@ -700,8 +723,13 @@ elif model_name == "gssvm":
         kernel="linear",
         probability=True,
         class_weight="balanced",
+        random_state=42,
     )
-    search_params = {"kind": "grid", "scoring": "balanced_accuracy"}
+    search_params = {
+        "kind": "grid",
+        "scoring": "balanced_accuracy",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+    }
 
 elif model_name == "gslinearsvm":
     model = LinearSVC()
@@ -710,11 +738,13 @@ elif model_name == "gslinearsvm":
         name="linearsvc",
         C=[0.0001, 0.001, 0.01, 0.1, 1, 10, 100, 1000, 10000, 1000000],
         class_weight="balanced",
+        random_state=42,
     )
     search_params = {
         "kind": "grid",
         "scoring": "balanced_accuracy",
         "pre_dispatch": "all",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
     }
 
 
@@ -736,13 +766,31 @@ elif model_name == "logithc":
         dual=False,
         penalty="l1",
         solver="liblinear",
+        class_weight="balanced",
+        random_state=42,
     )
+
+elif model_name == "gslogit":
+    creator.add(
+        "logit",
+        C=[1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1, 1],
+        penalty="l1",
+        solver="liblinear",
+        class_weight="balanced",
+        random_state=42,
+    )
+    search_params = {
+        "kind": "grid",
+        "scoring": "balanced_accuracy",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+    }
+
 
 elif model_name == "dummy":
     creator.add("dummy")
 
 elif model_name == "dummy_stratified":
-    creator.add("dummy", strategy="stratified")
+    creator.add("dummy", strategy="stratified", random_state=42)
 
 elif model_name == "optunasvm_rbf":
     creator.add(
@@ -751,11 +799,16 @@ elif model_name == "optunasvm_rbf":
         kernel="rbf",
         gamma=(1e-7, 1000, "log-uniform"),
         probability=True,
+        random_state=42,
     )
     search_params = {
         "kind": "optuna",
         "scoring": "balanced_accuracy",
         "n_trials": 50,
+        # julearn's OptunaSearchCV doesn't receive groups (no metadata
+        # routing), so the inner CV can't be grouped: default ungrouped
+        # 5-fold. Inner folds leak TRs of a trial unless --aggregate trial.
+        "random_state": 42, 
     }
 
 elif model_name == "optunasvm":
@@ -764,17 +817,216 @@ elif model_name == "optunasvm":
         C=(0.0001, 10000, "log-uniform"),
         kernel="linear",
         probability=True,
+        random_state=42,
     )
     search_params = {
         "kind": "optuna",
         "scoring": "balanced_accuracy",
         "n_trials": 50,
+        # julearn's OptunaSearchCV doesn't receive groups (no metadata
+        # routing), so the inner CV can't be grouped: default ungrouped
+        # 5-fold. Inner folds leak TRs of a trial unless --aggregate trial.
+        "random_state": 42,
     }
+
+elif model_name == "ridge":
+    creator.add("ridge", class_weight="balanced")
+
+elif model_name == "gsridge":
+    creator.add(
+        "ridge",
+        alpha=[1e-2, 1e-1, 1, 10, 100, 1e3, 1e4, 1e5],
+        class_weight="balanced",
+    )
+    search_params = {
+        "kind": "grid",
+        "scoring": "balanced_accuracy",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+    }
+
+elif model_name == "sgdenet":
+    creator.add(
+        "sgd",
+        loss="log_loss",
+        penalty="elasticnet",
+        class_weight="balanced",
+        random_state=42
+        )
+
+elif model_name == "gssgdenet":
+    creator.add(
+        "sgd",
+        loss="log_loss",
+        penalty="elasticnet",
+        alpha=[1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1],
+        l1_ratio=[0.1, 0.5, 0.9],
+        max_iter=5000,
+        tol=1e-4,
+        class_weight="balanced",
+        random_state=42,
+    )
+    search_params = {
+        "kind": "grid",
+        "scoring": "balanced_accuracy",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+    }
+
+# XGBoost has no class_weight: XGBClassifierBalanced computes balanced
+# sample weights from each training fold (locally developed)
+elif model_name == "xgb":
+    from ml.xgb import XGBClassifierBalanced
+
+    model = XGBClassifierBalanced()
+    creator.add(
+        model,
+        name="xgb",
+        n_estimators=300,
+        max_depth=3,
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        tree_method="hist",
+        random_state=42,
+        n_jobs=1,
+    )
+
+elif model_name == "optunaxgb":
+    from ml.xgb import XGBClassifierBalanced
+
+    model = XGBClassifierBalanced()
+    creator.add(
+        model,
+        name="xgb",
+        n_estimators=(100, 1000, "uniform"),
+        max_depth=(2, 8, "uniform"),
+        learning_rate=(1e-3, 0.3, "log-uniform"),
+        subsample=(0.5, 1.0, "uniform"),
+        colsample_bytree=(0.3, 1.0, "uniform"),
+        min_child_weight=(1, 10, "uniform"),
+        reg_lambda=(1e-3, 100, "log-uniform"),
+        tree_method="hist",
+        random_state=42,
+        n_jobs=1,
+    )
+    search_params = {
+        "kind": "optuna",
+        "scoring": "balanced_accuracy",
+        "n_trials": 50,
+        # julearn's OptunaSearchCV doesn't receive groups (no metadata
+        # routing), so the inner CV can't be grouped: default ungrouped
+        # 5-fold. Inner folds leak TRs of a trial unless --aggregate trial.
+        "random_state": 42,
+    }
+
+# Tree size and number of trees tuned by grid search. Class balance is
+# handled per training fold by XGBClassifierBalanced, so it is not tuned.
+elif model_name == "gsxgb":
+    from ml.xgb import XGBClassifierBalanced
+
+    model = XGBClassifierBalanced()
+    creator.add(
+        model,
+        name="xgb",
+        max_depth=[2, 3, 4],
+        n_estimators=[100, 300, 600],
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        tree_method="hist",
+        random_state=42,
+        n_jobs=1,
+    )
+    search_params = {
+        "kind": "grid",
+        "scoring": "balanced_accuracy",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+    }
+
+elif model_name in ["xgbes", "gsxgbes"]:
+    from sklearn.base import BaseEstimator
+    from sklearn.utils import ClassifierTags
+
+    from julearn.models.xgb_cvearlystopping import XGBClassifierCVEarlyStopping
+
+    # julearn bug: BaseEstimator comes before ClassifierMixin in the class
+    # bases, so sklearn >= 1.6 tags it as a regressor and roc_auc /
+    # average_precision fail (NaN). Tag it as a classifier here.
+    def _classifier_tags(self):
+        tags = BaseEstimator.__sklearn_tags__(self)
+        tags.estimator_type = "classifier"
+        tags.classifier_tags = ClassifierTags()
+        tags.target_tags.required = True
+        return tags
+
+    XGBClassifierCVEarlyStopping.__sklearn_tags__ = _classifier_tags
+
+    if model_name == "xgbes":
+        # test_size and early_stopping_rounds have no defaults.
+        # test_size=None uses the sklearn split default (0.2 of the groups
+        # when groups are given)
+        model = XGBClassifierCVEarlyStopping(
+            test_size=None,
+            early_stopping_rounds=10,
+            random_state=42,
+        )
+        creator.add(model, name="xgb")
+    else:
+        # Early stopping picks the number of trees (n_estimators is only
+        # the cap); the grid tunes tree size and class balance. A small
+        # learning_rate lets the validation loss decrease gradually so early
+        # stopping finds a real minimum. scale_pos_weight is tuned instead of
+        # set to n_neg / n_pos, which would use the test folds' labels.
+        model = XGBClassifierCVEarlyStopping(
+            test_size=None,
+            early_stopping_rounds=30,
+            n_estimators=2000,
+            learning_rate=0.05,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            tree_method="hist",
+            random_state=42,
+            n_jobs=1,
+        )
+        # Inside the grid search, groups only reach the early-stopping
+        # train/validation split if the model requests them
+        model.set_fit_request(groups=True)
+        creator.add(
+            model,
+            name="xgb",
+            max_depth=[2, 3, 4],
+            scale_pos_weight=[1, 2, 4],
+        )
+        search_params = {
+            "kind": "grid",
+            "scoring": "balanced_accuracy",
+            "cv": StratifiedGroupKFold(
+                n_splits=5, shuffle=True, random_state=42
+            ),
+        }
 
 else:
     raise_error(
         f"Model '{model_name}' not recognized. Choose a valid model string."
     )
+
+# julearn bug (since 0.3.5): its vendored OptunaSearchCV lost the @property
+# on these methods, so sklearn's scorers call e.g. predict(X) on a method that
+# takes no X and every outer test score is NaN. Put the properties back as in
+# julearn 0.3.4.
+if search_params is not None and search_params.get("kind") == "optuna":
+    from julearn.external.optuna_searchcv import OptunaSearchCV
+
+    for method in [
+        "decision_function",
+        "inverse_transform",
+        "predict",
+        "predict_log_proba",
+        "predict_proba",
+        "transform",
+    ]:
+        func = OptunaSearchCV.__dict__[method]
+        if not isinstance(func, property):
+            setattr(OptunaSearchCV, method, property(func))
 
 if (
     IS_DEBUG_TEST
@@ -793,6 +1045,11 @@ if (
 groups = None
 groups_col = None
 cv_splitter = None
+# julearn binarizes y with pos_labels (pos = 1) before splitting. Use the same
+# y whenever the splits are recomputed here, otherwise targets that merge
+# labels (e.g. MS = Sensation + Thought) are stratified on 3 classes and the
+# folds don't match julearn's.
+y_bin = (df["response_prompt"] == pos_labels).astype(int).values
 if cv == "loso":
     df = df.reset_index()
     groups_col = "subject"
@@ -810,25 +1067,42 @@ elif cv == "kfold":
     )
     groups_col = "trial_group"
     df[groups_col] = trial_id
-    cv_splitter = StratifiedGroupKFold(
+    # sklearn has no repeated StratifiedGroupKFold. julearn's continuous
+    # version with n_bins=2 bins the 0/1 target into its two classes, so it
+    # is a repeated StratifiedGroupKFold (repeat 0 = the previous single
+    # StratifiedGroupKFold(shuffle=True, random_state=42) split).
+    # julearn bug: it inherits sklearn's _RepeatedSplits, which marks groups
+    # as unused, so metadata routing refuses to pass them. Request them the
+    # way sklearn's own group splitters do (GroupsConsumerMixin).
+    RepeatedContinuousStratifiedGroupKFold.__metadata_request__split = {
+        "groups": True
+    }
+    cv_splitter = RepeatedContinuousStratifiedGroupKFold(
+        n_bins=2,
+        method="binning",
         n_splits=N_SPLITS,
-        shuffle=True,
-        random_state=42,  # TEST_SEED 123#
-    )  # no premade function to do REPEATED stratified GROUP k fold
-    for train_test in cv_splitter.split(
-        df, df["response_prompt"], groups=df[groups_col]
+        n_repeats=N_REPEATS,
+        random_state=42,
+    )
+    for i_split, (train_idx, test_idx) in enumerate(
+        cv_splitter.split(df, y_bin, groups=df[groups_col])
     ):
-        train_idx, test_idx = train_test
+        i_repeat, i_fold = divmod(i_split, N_SPLITS)
         logger.info(
-            f"KFold: {len(train_idx)} train rows | {len(test_idx)} test rows"
+            f"KFold repeat {i_repeat} fold {i_fold}: {len(train_idx)} train "
+            f"rows | {len(test_idx)} test rows"
         )
         n_pos_train = (
             df.iloc[train_idx]["response_prompt"] == pos_labels
         ).sum()
         n_pos_test = (df.iloc[test_idx]["response_prompt"] == pos_labels).sum()
+        n_neg_train = len(train_idx) - n_pos_train
+        n_neg_test = len(test_idx) - n_pos_test
         logger.info(
-            f"Class balance: {n_pos_train} pos / {len(train_idx)} train | "
-            f"{n_pos_test} pos / {len(test_idx)} test"
+            f"Class balance: {n_pos_train} pos / {len(train_idx)} train "
+            f"(pos:neg = 1:{n_neg_train / n_pos_train:.2f}) | "
+            f"{n_pos_test} pos / {len(test_idx)} test "
+            f"(pos:neg = 1:{n_neg_test / n_pos_test:.2f})"
         )
 
 ################################################
@@ -842,8 +1116,11 @@ if IS_DEBUG_TEST:
 # Run Model
 ################################################
 logger.info(f"Running cross-validation | cv={cv} | model={model_name}")
+n_pos = (df["response_prompt"] == pos_labels).sum()
+n_neg = len(df) - n_pos
 logger.info(
-    f"Class balance going into CV: {df['response_prompt'].value_counts().to_dict()}"
+    f"Class balance going into CV: {df['response_prompt'].value_counts().to_dict()} "
+    f"| pos ({pos_labels}):neg = {n_pos}:{n_neg} = 1:{n_neg / n_pos:.2f}"
 )
 out = run_cross_validation(
     X=X,
@@ -865,6 +1142,25 @@ out = run_cross_validation(
 # Export Model
 ################################################
 scores, model, inspector = out
+if search_params is not None:
+    scores["best_params"] = [str(e.best_params_) for e in scores["estimator"]]
+    for i_fold, e in enumerate(scores["estimator"]):
+        res = pd.DataFrame(e.cv_results_)
+        if "params" not in res.columns:
+            # OptunaSearchCV's cv_results_ has no "params": take them from
+            # its trials (one per row, same order)
+            trials = e.trials_dataframe()
+            res = pd.DataFrame(
+                {
+                    "params": [t.params for t in e.trials_],
+                    "mean_test_score": trials["user_attrs_mean_test_score"],
+                    "std_test_score": trials["user_attrs_std_test_score"],
+                }
+            )
+        logger.info(
+            f"Fold {i_fold} best {e.best_params_} | inner scores:\n"
+            + res[["params", "mean_test_score", "std_test_score"]].to_string()
+        )
 
 scores["cv_kind"] = cv
 scores["model"] = model_name
@@ -915,12 +1211,19 @@ try:
     ]
     meta = df.iloc[fold_predictions.index][meta_cols]
     meta.index = fold_predictions.index
-    # Recompute each sample's test fold (same seeded splitter as julearn)
-    meta["fold"] = -1
-    for i_fold, (_, test_idx) in enumerate(
-        cv_splitter.split(df, df["response_prompt"], groups=df[groups_col])
+    # Recompute each sample's test fold per repeat (same seeded splitter and
+    # binarized y as julearn). "fold" is the fold in repeat 0.
+    n_repeats = getattr(cv_splitter, "n_repeats", 1)
+    n_folds = cv_splitter.get_n_splits() // n_repeats
+    for i_split, (_, test_idx) in enumerate(
+        cv_splitter.split(df, y_bin, groups=df[groups_col])
     ):
-        meta.iloc[test_idx, meta.columns.get_loc("fold")] = i_fold
+        i_repeat, i_fold = divmod(i_split, n_folds)
+        col = f"fold_repeat{i_repeat}"
+        if col not in meta.columns:
+            meta[col] = -1
+        meta.iloc[test_idx, meta.columns.get_loc(col)] = i_fold
+    meta["fold"] = meta["fold_repeat0"]
     fold_predictions = meta.join(fold_predictions)
     fold_predictions.to_csv(
         out_path / f"{filename_suffix}_fold_predictions.csv", sep=";"

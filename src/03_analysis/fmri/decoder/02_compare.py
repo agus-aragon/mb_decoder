@@ -10,7 +10,7 @@ from argparse import ArgumentParser
 
 parser = ArgumentParser(description="Compare models.")
 
-valid_targets = ["BlankvsMS", "BlankvsSleep", "ALLvsMS", "ALLvsSleep"]
+valid_targets = ["BlankvsMS", "BlankvsSleep", "ALLvsMS", "ALLvsSleep", "BlankvsThought", "BlankvsSensation"]  # TODO
 parser.add_argument(
     "--target",
     metavar="target",
@@ -42,10 +42,17 @@ valid_models = [
     "gslinearsvm",
     "linearsvchc",
     "logithc",
+    "gslogit",
     "dummy",
     "dummy_stratified",
     "optunasvm_rbf",
     "optunasvm",
+    "ridge",
+    "gsridge",
+    "sgdenet",
+    "gssgdenet",
+    "xgb",
+    "optunaxgb",
 ]
 parser.add_argument(
     "--model",

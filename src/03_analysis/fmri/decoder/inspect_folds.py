@@ -19,7 +19,7 @@ cv = 'kfold'
 window_start = -10
 window_end = 0
 model = 'logithc'
-features = 'DISTANCES_distance' #'IPCnoLowOrder'
+features = 'IPCnoLowOrder'#'DISTANCES_distance' #'IPCnoLowOrder'
 
 data_path = Path(f"/data/project/mb_decoder/output/03_analysis/decoder/cv_{cv}")
 model_name = f"model-{model}_target-{target}_window-{window_start}-{window_end}_features-{features}_fold_predictions.csv"
@@ -32,11 +32,19 @@ df = pd.read_csv(data_path / model_name, sep=";", index_col=0)
 #       > 0 means the model predicts classes_[1]
 #       < 0 means it predicts classes_[0]
 
+# Continuous score of the positive class used for plots and AUC. Models
+# without predict_proba (e.g. ridge) only have the decision score.
+if "proba_repeat0_p1" in df.columns:
+    score_col = "proba_repeat0_p1"
+else:
+    score_col = "decision_repeat0_p0"
+print(f"Using '{score_col}' as positive-class score")
+
 
 # %%
 
 trial_col = "trial_group"
-y_col = "proba_repeat0_p1"#"predict_repeat0_p0"  # swap to "proba_repeat0_p1" for a smoother view
+y_col = score_col  # or "predict_repeat0_p0" for the predicted labels
 
 
 # 1-s bins over the window: [-10, -9), [-9, -8), ..., [-1, 0)
@@ -148,8 +156,7 @@ summary = df.groupby(trial_col).agg(
     subject=("subject", "first"),
     fold=("fold", "first"),
     target=("target", "first"),
-    proba_repeat0_p0=("proba_repeat0_p0", "max"),
-    proba_repeat0_p1=("proba_repeat0_p1", "max"),
+    **{score_col: (score_col, "max")},
     # any "1" predicted within the trial -> 1
     predict_repeat0_p0=("predict_repeat0_p0", "max"),
 )
@@ -158,7 +165,7 @@ summary = df.groupby(trial_col).agg(
 y_true = summary["target"]
 y_pred = summary["predict_repeat0_p0"]
 metrics = {
-    "auc": roc_auc_score(y_true, summary["proba_repeat0_p1"]),
+    "auc": roc_auc_score(y_true, summary[score_col]),
     "balanced_accuracy": balanced_accuracy_score(y_true, y_pred),
     "accuracy": accuracy_score(y_true, y_pred),
     "recall": recall_score(y_true, y_pred),
@@ -175,7 +182,7 @@ def split_scores(data, level):
             {
                 "fold": split,
                 "level": level,
-                "auc": roc_auc_score(t_df["target"], t_df["proba_repeat0_p1"]),
+                "auc": roc_auc_score(t_df["target"], t_df[score_col]),
                 "balanced_accuracy": balanced_accuracy_score(
                     t_df["target"], t_df["predict_repeat0_p0"]
                 ),
@@ -206,6 +213,6 @@ for ax, metrics, chance in [
     ax.axhline(chance, color="gray", ls="--", lw=1)
 ax1.set_ylabel("score")
 ax2.set_ylabel("")
-plt.suptitle("One score per fold")
+plt.suptitle(f"One score per fold // Model = {model}, Features = {features}")
 scores.groupby(["metric", "level"])["score"].describe()
 # %%
