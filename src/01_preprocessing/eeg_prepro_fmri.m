@@ -70,7 +70,7 @@ fprintf('      - Sampling rate: %.1f Hz\n', EEG.srate);
 %% Clean Gradient Artifacts using FMRIB's fASTR
 fprintf('Removing gradient artifacts using fASTR...\n');
 tic;
-EEG = pop_fmrib_fastr(EEG, 70, 4, 21, 'Scanner', 0, 1, 0, 0, 0, 0.03, 65:68, 'auto');
+EEG = pop_fmrib_fastr(EEG, 70, 4, 21, 'Scanner', 0, 0, 0, 0, 0, 0.03, 65:68, 'auto');
 EEG = eeg_checkset(EEG);
 ga_time = toc;
 fprintf('Gradient artifacts removed in %.2f seconds\n', ga_time);
