@@ -9,14 +9,81 @@ It also cointains the date of the acquisition, the interal ID (CRC participant's
 
 *TODO*: once all subjects are acquired, modify `participants.tsv` age based on the one reported at the Questionnaire. The one that is retrieved from `dcm2niix` comes from the MRI and the age of participant is calculated based on date of birth, which internally is coded as day/month of acquisition + year participant was born. So if they birthday is after the date of the acquisition there age has a error of +1
 
+---
 
 ## sub-052
 
+Date: 11/06/2026
+
+CRC ID: 4744
+
+### EEG
+Ok.
+Cap size = 54
+
+#### Amplifiers Temperature:
+Order from top to bottom: Amp 6023 (#1) / acrilic separation+plush / Amp 9224 (#2) 
+
+### fMRI
+Ok.
+
+
+---
+
 ## sub-051
+
+Date: 08/06/2026
+
+CRC ID: 4738
+
+### EEG
+Ok.
+Cap size = 56
+
+#### Amplifiers Temperature:
+Order from top to bottom: Amp 6023 (#1) / acrilic separation+plush / Amp 9224 (#2) 
+
+### fMRI
+Ok.
+
+---
 
 ## sub-050
 
+Date: 05/06/2026
+
+CRC ID: 4732
+
+### EEG
+Ok.
+Cap size = 56
+
+#### Amplifiers Temperature:
+Order from top to bottom: Amp 6023 (#1) / acrilic separation+plush / Amp 9224 (#2) 
+
+### fMRI
+Ok.
+
+---
+
 ## sub-049
+
+Date: 02/06/2026
+
+CRC ID: 4723
+
+### EEG
+Ok.
+Cap size = 56
+
+#### Amplifiers Temperature:
+Order from top to bottom: Amp 6023 (#1) / acrilic separation+plush / Amp 9224 (#2) 
+
+### fMRI
+Ok.
+
+
+--- 
 
 ## sub-048
 Date: 29/05/2026
@@ -25,6 +92,7 @@ CRC ID: 4717
 
 ### EEG
 Ok.
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 (#1) / acrilic separation+plush / Amp 9224 (#2) 
@@ -45,6 +113,8 @@ CRC ID: 4716
 ### EEG
 Ok.
 Some electrodes show drift during the task (Po8, P4, CP2, P2, PO4, O2, Pz, CPz).
+Cap size = 54
+
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -55,31 +125,14 @@ Ok.
 --- 
 
 ## sub-046
-Date: 26/05/2026
+Date: 27/05/2026
 
 CRC ID: 4714
 
 ### EEG
 Ok.
 Some electrodes show drift during the task (around trial 11 for example.)
-
-#### Amplifiers Temperature:
-Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
-
-### fMRI
-Ok. T1 was repeated because of noise around eye signal. But it also appeared in the second version in less amount. Participant had (non permanent) makeup. 
-
-
---- 
-
-## sub-046
-Date: 26/05/2026
-
-CRC ID: 4714
-
-### EEG
-Ok.
-Some electrodes show drift during the task (around trial 11 for example.)
+Cap size = 54
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -98,6 +151,7 @@ CRC ID: 4711
 ### EEG
 Ok.
 Some electrodes show drift during the task (around trial 11 for example.)
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -107,6 +161,22 @@ Ok.
 
 --- 
 
+## sub-044
+Date: 22/05/2026
+
+CRC ID: 4710
+
+### EEG
+Ok.
+Cap size = 54
+
+#### Amplifiers Temperature:
+Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
+
+### fMRI
+Ok. 
+--- 
+
 ## sub-043
 Date: 21/05/2026
 
@@ -114,6 +184,7 @@ CRC ID: 4709
 
 ### EEG
 Ok.
+Cap size = 54
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -132,6 +203,7 @@ CRC ID: 4703
 ### EEG
 Ok.
 Some electrodes with shift. 
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -149,6 +221,7 @@ CRC ID: 4703
 
 ### EEG
 Ok.
+Cap size = 54
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -165,6 +238,7 @@ CRC ID: 4700
 
 ### EEG
 Ok.
+Cap size = 54
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -181,6 +255,7 @@ CRC ID: 4697
 
 ### EEG
 Ok.
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -197,6 +272,7 @@ CRC ID: 4691
 
 ### EEG
 Ok.
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -213,6 +289,7 @@ CRC ID: 4690
 
 ### EEG
 Ok.
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -230,6 +307,7 @@ CRC ID: 1686
 ### EEG
 Ok.
 During the task P4, CP2, P2, P04, Oz, POz showed a drift in many epochs. It did not ocurr during rest. 
+Cap size = 54
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -248,6 +326,7 @@ CRC ID: 1682
 Ok.
 Bliking pattern of impedances from green to red when initially checking in the scanner, signal fine, impedances were lower than recommended during preparation.
 Fz odd activity (drift) at the begining but went back to normal before the task. 
+Cap size = 56
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -264,6 +343,8 @@ CRC ID: 1678
 
 ### EEG
 Ok.
+Cap size = 54
+
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -280,6 +361,7 @@ CRC ID: 1676
 
 ### EEG
 Ok.
+Cap size = 56
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -292,6 +374,7 @@ Ok.
 Date: 24/04/2026
 
 CRC ID: 1674
+Cap size = 56
 
 ### EEG
 Ok.
@@ -311,6 +394,7 @@ CRC ID: 1673
 
 ### EEG
 Ok.
+Cap size = 56
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -327,6 +411,8 @@ CRC ID: 1671
 
 ### EEG
 Ok.
+Cap size = 58
+
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1) 
@@ -343,6 +429,7 @@ CRC ID: 1667
 
 ### EEG
 Ok. We used the glasses, it may have created additional artifacts.
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) -> 40 / acrilic separation+plush / Amp 6023 (#1) -> 38
@@ -360,6 +447,7 @@ CRC ID: 1665
 
 ### EEG
 Ok. 
+Cap size = 56
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) -> 40 / acrilic separation+plush / Amp 6023 (#1) -> 38
@@ -376,6 +464,7 @@ CRC ID: 1662
 
 ### EEG
 Ok. 
+Cap size = 56
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1)
@@ -392,6 +481,7 @@ CRC ID: 1660
 
 ### EEG
 Ok. 
+Cap size = 56
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) / acrilic separation+plush / Amp 6023 (#1)
@@ -410,6 +500,7 @@ CRC ID: 1657
 
 ### EEG
 Ok. 
+Cap size = 56
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 (#2) -> 44 C / acrilic separation+plush / Amp 6023 (#1) -> 39 C 
@@ -427,6 +518,7 @@ CRC ID: 1654
 
 ### EEG
 Ok. 
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 (#1) -> 41 C / acrilic separation+plush / Amp 9224 (#2) -> 36 C 
@@ -443,6 +535,7 @@ CRC ID: 1650
 
 ### EEG
 Ok. Two electrodes were faulty when preparing the EEGcap but it was dependent on the Amps and/or cables (the issue was in 2 electrodes and it moved accordingly to the connection (either electrode 49 and 58 or 17 and 16). It was not the cap per se).
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> 48 C / acrilic separation+plush / Amp 6023 -> 39 C 
@@ -459,6 +552,7 @@ CRC ID: 1649
 
 ### EEG
 Ok. 
+Cap size = 54
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> 38 C / acrilic separation+plush / Amp 6023 -> 39 C 
@@ -476,6 +570,7 @@ CRC ID: 1647
 ### EEG
 Ok. 
 Impedances were < 35 kOhm but not possible to lower more than data (hyphothesis: skin).
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> 47 C  / acrilic separation+plush / Amp 6023 -> 40 C
@@ -492,6 +587,7 @@ CRC ID: 1645
 
 ### EEG
 Ok. During the task one electrode had odd activity. 
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> 57 C (channels #1) / acrilic separation+plush / Amp 6023 -> 56 C (channels #2)
@@ -508,6 +604,7 @@ CRC ID: 1635
 
 ### EEG
 Ok.
+Cap size = 58
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> 48 C (channels #1) / acrilic separation+plush / Amp 6023 -> 40 C (channels #2)
@@ -524,6 +621,7 @@ CRC ID: 1632
 
 ### EEG
 Ok.
+Cap size = 56
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> 49 C (channels #1) / acrilic separation+plush / Amp 6023 -> 41 C (channels #2)
@@ -541,6 +639,7 @@ CRC ID: 4631
 
 ### EEG
 Ok.
+Cap size = 56
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 -> 41 C(channels #1) / acrilic separation / Amp  9224 -> 42 C (channels #2)
@@ -557,6 +656,7 @@ CRC ID: 4630
 
 ### EEG
 Ok.
+Cap size = 56
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 -> 53 C (housing: 36)(channels #1) / acrilic separation / Amp  9224-> 49 C (housing: ~45)(channels #2)
@@ -573,6 +673,7 @@ CRC ID: 4629
 
 ### EEG
 Ok.
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 -> 55 C (housing:41)(channels #1) / acrilic separation / Amp 9224 -> ~54 C (housing: ~43)(channels #2)
@@ -591,6 +692,7 @@ CRC ID: 4627
 Ok.
 Pz looks very noisy during scan.
 Resting state sequence was run before pressing "e" in the Psychopy (to send mark to EEG). It is not a problem, as the EEG is aligned to the first trigger, yet important as this marker in the EEG will not appear. 
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> 49 C (housing:~40)(channels #1) / acrilic separation / Amp 6023 -> ~48 C (housing: ~40)(channels #2)
@@ -607,6 +709,7 @@ CRC ID: 4624
 
 ### EEG
 Ok.
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> ~53 C (housing:~45)(channels #1) / Amp 6023 -> ~53 C (housing: ~45)(channels #2)
@@ -623,6 +726,7 @@ CRC ID: 4620
 
 ### EEG
 EEG disconnected at trial 41 out of 50 of task-ES ("connection between Brainamp and USB2 Adapter / PCI is broken").
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 -> ~53 C (channels #1) / PowerPack 40 / Amp 9224 -> ~56 C (channels #2)
@@ -639,6 +743,7 @@ CRC ID: 4610
 
 ### EEG
 EEG disconnected at trial 43 out of 50 of task-ES ("connection between Brainamp and USB2 Adapter / PCI is broken").
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> ~55 C (channels #1) / PowerPack [Not measured] / Amp 6023 -> ~55 C (channels #2)
@@ -656,6 +761,7 @@ CRC ID: 4604
 ### EEG
 Ok
 After finishing and saving task-ES, we recieved an error "Amplifier 2 Out of synch, Barker words missing!". It did not affect any of our recordings (it happened afterwards).
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> 50 C (channels #1) (ExG cable) / PowerPack 43 C / Amp 6023 -> 45 C (channels #2)
@@ -671,7 +777,7 @@ CRC ID: 4603
 
 ### EEG
 EEG disconnected at trial 47 out of 50 of task-ES ("connection between Brainamp and USB2 Adapter / PCI is broken").
-
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 -> 57 C (channels #1) (ExG cable) / PowerPack 43 C / Amp 9224 -> 60 C (channels #2)
@@ -687,6 +793,7 @@ CRC ID: 4602
 
 ### EEG
 Ok
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 -> 47 C (channels #1) / PowerPack 41 C (ExG cable) / Amp 9224 -> 46 C (channels #2)
@@ -702,6 +809,7 @@ CRC ID: 4598
 
 ### EEG
 EEG disconnected at trial 49 out of 50 of task-ES ("connection between Brainamp and USB2 Adapter / PCI is broken").
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 -> 50 C (channels #1) / PowerPack 45 C / Amp 9224 -> 50 C (channels #2)
@@ -717,6 +825,7 @@ CRC ID: 4595
 
 ### EEG
 EEG disconnected at trial 44 out of 50 of task-ES ("connection between Brainamp and USB2 Adapter / PCI is broken").
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> 58 C (channels #1) / PowerPack 40 C / Amp 6023 -> ~60 C (channels #2)
@@ -733,6 +842,7 @@ CRC ID: 4588
 
 ### EEG
 Ok during acquisition but .vmrk only has events for 15 trials (can and should be retrieved from Psychopy).
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 9224 -> 52 C (channels #2) / PowerPack 44 C / Amp 6023 -> 50 C (channels #1)
@@ -749,6 +859,7 @@ CRC ID: 4578
 
 ### EEG
 Ok
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 -> 49 C / PowerPack 44 C / Amp 9224 -> 50 C
@@ -770,6 +881,7 @@ Impedance values are not real, they are consistent for each amplifier but during
 EEG disconnected at trial 43 out of 50 of task-ES ("connection between Brainamp and USB2 Adapter / PCI is broken").
 
 The .vmrk has missing events: S 1, S 32, S 2, S 4.
+Cap size = NA
 
 #### Amplifiers Temperature:
 Order from top to bottom: Amp 6023 -> 49 C / PowerPack 44 C / Amp 9224 -> 54 C
@@ -785,6 +897,7 @@ CRC ID: 4540
 
 ### EEG
 BrainVision Recorder Template Error: Fc1 channel was recorder with "Low Cutoff [s] = DC" instead of 10
+Cap size = NA
 
 #### Amplifiers Temperature:
 Amplifiers: 41-45 C
@@ -801,6 +914,7 @@ CRC ID: 4539
 
 ### EEG
 BrainVision Recorder Template Error: Fc1 channel was recorder with "Low Cutoff [s] = DC" instead of 10
+Cap size = NA
 
 #### Temperature: 
 Amplifiers: 45 C

@@ -148,6 +148,43 @@ bar_counts(ax, affected_amp, {6: "Amp 6", 9: "Amp 9"},
            f"Amplifier on affected region\n(n={len(affected_amp)} regions)")
 save(fig, "05b_amp_on_affected_region")
 
+# Was the affected amplifier the bottom one? One row per subject with issue
+df_iss = df[df["issue"] == 1]
+affected_amps = df_iss.apply(
+    lambda r: {int(r[f"amp_{region}"]) for region in ["frontal", "parietal"]
+               if r[f"issue_{region}"] == 1},
+    axis=1,
+)
+bottom = df_iss["bottom_amp"]
+on_bottom = np.select(
+    [bottom.isna(), affected_amps.map(len) == 2,
+     [b in a for a, b in zip(affected_amps, bottom)]],
+    ["unknown", "both", "bottom"],
+    default="other",
+)
+fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+bar_counts(
+    axes[0], pd.Series(on_bottom),
+    {"bottom": "Bottom amp", "other": "Other amp", "both": "Both amps",
+     "unknown": "Unknown"},
+    f"Affected amplifier (n={len(df_iss)} subjects with issue)",
+    colors=["tab:red", "steelblue", "tab:purple", "lightgrey"],
+)
+# One row per affected amp (subjects with both amps affected count twice);
+# subjects without bottom_amp are left out
+amp_pos = pd.DataFrame(
+    [{"amp": amp, "position": "bottom" if amp == b else "top"}
+     for amps, b in zip(affected_amps, bottom) if not np.isnan(b)
+     for amp in amps]
+)
+crosstab_heatmap(
+    axes[1],
+    amp_pos["position"].rename("Position of affected amp"),
+    amp_pos["amp"].rename("Affected amp"),
+    f"Affected amp vs position (n={len(amp_pos)} amps [subjects with bot])",
+)
+save(fig, "05c_bottom_amp_on_affected_region")
+
 # %% 6a) Amplifier temperature vs issue
 fig, axes = plt.subplots(1, 2, figsize=(9, 4), sharey=True)
 for ax, region in zip(axes, ["frontal", "parietal"]):

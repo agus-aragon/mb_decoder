@@ -17,6 +17,9 @@ from sklearn.model_selection import (
     train_test_split,
 )
 from sklearn.svm import LinearSVC
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.ensemble import BaggingClassifier
+from sklearn.multiclass import OneVsRestClassifier
 from sklearn.feature_selection import SelectFromModel
 import julearn
 from julearn import run_cross_validation
@@ -90,6 +93,8 @@ valid_models = [
     "xgbes",
     "gsxgb",
     "gsxgbes",
+    "lda",
+    "baglogit",
 ]
 parser.add_argument(
     "--model",
@@ -154,22 +159,47 @@ valid_features = [  # TODO
     "DISTANCES",
     "DISTANCES_distance",
     "DISTANCES_cluster_assigments",
+
     "GSgm",
     "GSgm_mean",
     "GSgm_power",
     "GSgm_derivative",
+
     "GSwm",
     "GSwm_mean",
     "GSwm_power",
     "GSwm_derivative",
+
     "GScsf",
     "GScsf_mean",
     "GScsf_power",
     "GScsf_derivative",
+
     "GSbrain",
     "GSbrain_mean",
     "GSbrain_power",
     "GSbrain_derivative",
+
+    "SUBJECT",
+
+    "DISTANCEPARCELLED",
+    "DISTANCEPARCELLED_DEFAULT",
+    "DISTANCEPARCELLED_VIS",
+    "DISTANCEPARCELLED_CONT",
+    "DISTANCEPARCELLED_DORSATTN",
+    "DISTANCEPARCELLED_LIMBIC",
+    "DISTANCEPARCELLED_SALVENTATTN",
+    "DISTANCEPARCELLED_SOMMOT",
+
+    "BOLD",
+    "BOLD_DEFAULT",
+    "BOLD_VIS",
+    "BOLD_CONT",
+    "BOLD_DORSATTN",
+    "BOLD_LIMBIC",
+    "BOLD_SALVENTATTN",
+    "BOLD_SOMMOT",
+    "BOLD_SUBCORTEX",
 ]
 
 
@@ -283,10 +313,24 @@ parser.add_argument(
     "subject and trial). Default: keep one sample per TR.",
 )
 
+parser.add_argument(
+    "--confounds",
+    metavar="confounds",
+    type=str,
+    choices=["subject"],
+    default=None,
+    help="Confounds to regress out of the features in each training fold "
+    "(subject: one-hot subject columns, removes each subject's mean). "
+    "Default: no confound removal.",
+)
+
 args = parser.parse_args()
 
 N_REPEATS = 5
 N_SPLITS = 5
+# Parallel workers for the inner grid search of the slow models (gsxgbes,
+# gssgdenet). The machine is shared: keep two jobs together under ~70 cores.
+N_JOBS_SEARCH = 32
 
 DEBUG_N_SUBJECTS = 5
 DEBUG_N_OPTUNA_TRIALS = 3
@@ -300,6 +344,7 @@ data_path = args.data
 out_path = args.out_path
 IS_DEBUG_TEST = args.debug
 aggregate = args.aggregate
+confounds = args.confounds
 
 
 # %%
@@ -313,6 +358,7 @@ window_end = args.window[1]
 features_suffix = "_".join(features_args)
 dimred_suffix = f"_dimred-{dimred}" if dimred else ""
 aggregate_suffix = f"_agg-{aggregate}" if aggregate else ""
+confounds_suffix = f"_confounds-{confounds}" if confounds else ""
 
 
 filename_path = f"cv_{cv}"
@@ -323,6 +369,7 @@ filename_suffix = (
     f"features-{features_suffix}"
     f"{dimred_suffix}"
     f"{aggregate_suffix}"
+    f"{confounds_suffix}"
 )
 
 
@@ -366,6 +413,15 @@ logger.info(f"Features: {features_args}")
 
 logger.info(f"Dimensionality Reduction: {dimred if dimred else 'None'}")
 logger.info(f"Cross-Validation: {cv if cv else 'None'}")
+logger.info(f"Confounds: {confounds if confounds else 'None'}")
+
+# The subject columns of a left-out subject are all 0, so the confound model
+# removes nothing subject-specific from the test fold
+if confounds == "subject" and cv == "loso":
+    raise_error(
+        "--confounds subject does not work with --cv loso: the test subject "
+        "is not in the training fold."
+    )
 
 
 if IS_DEBUG_TEST:
@@ -483,6 +539,7 @@ df = df[df["response_prompt"].isin(target_labels)]
 # Log info
 counts = df.groupby(["subject", "n_trial"]).size()
 logger.info(
+    f"Filtered data: {df.shape[0]} rows, {df.shape[1]} columns, "
     f"Target Window: {window_start}s - {window_end}s | Total Obs: {len(df)} | "
     f"Avg TRs/Trial: {counts.mean():.2f} | {counts.value_counts().to_dict()}"
 )
@@ -607,6 +664,15 @@ for t_feature in features_args:
 ################################################
 
 creator = PipelineCreator(problem_type="classification", apply_to="*")
+# Regress the confounds out of every feature type before z-scoring. The
+# confound model is fitted on the training fold only, and the confound
+# columns are dropped afterwards (keep_confounds=False).
+if confounds is not None:
+    creator.add(
+        "confound_removal",
+        apply_to=list(X_types.keys()),
+        confounds="confound",
+    )
 creator.add("zscore")
 
 scoring = [
@@ -694,7 +760,7 @@ elif model_name == "gsrf":
     )
     search_params = {
         "kind": "grid",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
     }
 
@@ -709,10 +775,11 @@ elif model_name == "gset":
         max_features=max_features,
         n_jobs=1,
         random_state=42,
+        class_weight='balanced,'
     )
     search_params = {
         "kind": "grid",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
     }
 
@@ -727,7 +794,7 @@ elif model_name == "gssvm":
     )
     search_params = {
         "kind": "grid",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
     }
 
@@ -742,7 +809,7 @@ elif model_name == "gslinearsvm":
     )
     search_params = {
         "kind": "grid",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "pre_dispatch": "all",
         "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
     }
@@ -781,7 +848,7 @@ elif model_name == "gslogit":
     )
     search_params = {
         "kind": "grid",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
     }
 
@@ -800,10 +867,11 @@ elif model_name == "optunasvm_rbf":
         gamma=(1e-7, 1000, "log-uniform"),
         probability=True,
         random_state=42,
+        class_weight='balanced',
     )
     search_params = {
         "kind": "optuna",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "n_trials": 50,
         # julearn's OptunaSearchCV doesn't receive groups (no metadata
         # routing), so the inner CV can't be grouped: default ungrouped
@@ -818,10 +886,11 @@ elif model_name == "optunasvm":
         kernel="linear",
         probability=True,
         random_state=42,
+        class_weight='balanced',
     )
     search_params = {
         "kind": "optuna",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "n_trials": 50,
         # julearn's OptunaSearchCV doesn't receive groups (no metadata
         # routing), so the inner CV can't be grouped: default ungrouped
@@ -835,12 +904,15 @@ elif model_name == "ridge":
 elif model_name == "gsridge":
     creator.add(
         "ridge",
-        alpha=[1e-2, 1e-1, 1, 10, 100, 1e3, 1e4, 1e5],
+        alpha=[1e-2, 1e-1, 1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7],
         class_weight="balanced",
     )
+    # alpha only changes how well the scores separate the classes (the
+    # threshold is set by class_weight), so select it on the threshold-free
+    # AUC, which is less noisy than balanced accuracy on small inner folds.
     search_params = {
         "kind": "grid",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
     }
 
@@ -849,6 +921,10 @@ elif model_name == "sgdenet":
         "sgd",
         loss="log_loss",
         penalty="elasticnet",
+        # Same as gssgdenet: the default max_iter=1000 may stop before
+        # converging
+        max_iter=5000,
+        tol=1e-4,
         class_weight="balanced",
         random_state=42
         )
@@ -865,11 +941,54 @@ elif model_name == "gssgdenet":
         class_weight="balanced",
         random_state=42,
     )
+    # Same as gsridge: regularization is selected on AUC
     search_params = {
         "kind": "grid",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+        "n_jobs": N_JOBS_SEARCH,
     }
+
+# Shrinkage LDA: the covariance shrinkage is set from each training fold
+# (Ledoit-Wolf), so there is nothing to tune. LDA has no class_weight: equal
+# priors keep the decision threshold from favouring the majority class.
+# julearn treats any step with a transform method as a transformer, and LDA
+# has one. OneVsRestClassifier hides it; with 2 classes it fits a single LDA
+# and gives the same predictions, probabilities and decision scores.
+elif model_name == "lda":
+    model = OneVsRestClassifier(
+        LinearDiscriminantAnalysis(
+            solver="lsqr",
+            shrinkage="auto",
+            priors=[0.5, 0.5],
+        )
+    )
+    creator.add(model, name="lda")
+
+# Bagged logithc: each of the n_estimators models is fitted on a bootstrap
+# sample of the rows and a random 10% of the features (all features are used
+# across models), and their predictions are averaged. The heuristic C is
+# computed inside every fit, from that model's training data only.
+elif model_name == "baglogit":
+    base_model = LogisticRegressionHeuristicC(
+        dual=False,
+        penalty="l1",
+        solver="liblinear",
+        class_weight="balanced",
+        random_state=42,
+    )
+    model = BaggingClassifier(estimator=base_model)
+    creator.add(
+        model,
+        name="baglogit",
+        n_estimators=200,
+        max_features=0.1,
+        max_samples=1.0,
+        bootstrap=True,
+        bootstrap_features=False,
+        random_state=42,
+        n_jobs=1,
+    )
 
 # XGBoost has no class_weight: XGBClassifierBalanced computes balanced
 # sample weights from each training fold (locally developed)
@@ -972,7 +1091,8 @@ elif model_name in ["xgbes", "gsxgbes"]:
         creator.add(model, name="xgb")
     else:
         # Early stopping picks the number of trees (n_estimators is only
-        # the cap); the grid tunes tree size and class balance. A small
+        # the cap); the grid tunes tree size, leaf size, feature subsampling
+        # and class balance. A small
         # learning_rate lets the validation loss decrease gradually so early
         # stopping finds a real minimum. scale_pos_weight is tuned instead of
         # set to n_neg / n_pos, which would use the test folds' labels.
@@ -982,7 +1102,6 @@ elif model_name in ["xgbes", "gsxgbes"]:
             n_estimators=2000,
             learning_rate=0.05,
             subsample=0.8,
-            colsample_bytree=0.8,
             tree_method="hist",
             random_state=42,
             n_jobs=1,
@@ -995,13 +1114,26 @@ elif model_name in ["xgbes", "gsxgbes"]:
             name="xgb",
             max_depth=[2, 3, 4],
             scale_pos_weight=[1, 2, 4],
+            # min_child_weight: minimum sum of instance weights (hessian) in a
+            # leaf, higher values give more conservative splits
+            min_child_weight=[1, 5],
+            colsample_bytree=[0.5, 0.8],
         )
+        # Kept on balanced accuracy, not AUC: scale_pos_weight mostly shifts
+        # the decision threshold and barely changes the ranking, so AUC
+        # could not tell its values apart.
         search_params = {
             "kind": "grid",
             "scoring": "balanced_accuracy",
             "cv": StratifiedGroupKFold(
                 n_splits=5, shuffle=True, random_state=42
             ),
+            "n_jobs": N_JOBS_SEARCH,
+            # sklearn's metadata routing setting is per thread. With n_jobs,
+            # joblib clones the candidates in a background thread where it is
+            # off, and XGBClassifierCVEarlyStopping.__init__ then fails.
+            # "all" clones them up front in the main thread.
+            "pre_dispatch": "all",
         }
 
 else:
@@ -1106,6 +1238,30 @@ elif cv == "kfold":
         )
 
 ################################################
+# Confounds (optional)
+################################################
+# One-hot subject columns as confounds. With a linear confound model this
+# subtracts each subject's training-fold mean from the features of all their
+# rows (train and test), so subject fingerprints can't be used to predict.
+if confounds == "subject":
+    subjects = (
+        df["subject"]
+        if "subject" in df.columns
+        else df.index.get_level_values("subject")
+    )
+    subject_dummies = pd.get_dummies(
+        pd.Series(subjects, index=df.index),
+        prefix="confound_subject",
+        dtype=float,
+    )
+    df = pd.concat([df, subject_dummies], axis=1)
+    X.append("confound_.*")
+    X_types["confound"] = ["confound_.*"]
+    logger.info(
+        f"Confounds: {subject_dummies.shape[1]} one-hot subject columns"
+    )
+
+################################################
 # Select a single fold if --fold was given
 ################################################
 return_estimator = "all"
@@ -1169,6 +1325,7 @@ scores["window"] = f"{window_start}-{window_end}"
 scores["features"] = features_suffix
 scores["dimred"] = dimred if dimred else "None"
 scores["aggregate"] = aggregate if aggregate else "None"
+scores["confounds"] = confounds if confounds else "None"
 
 
 logger.info(f"Scores shape: {scores.shape}")

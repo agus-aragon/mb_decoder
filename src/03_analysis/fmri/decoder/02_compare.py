@@ -1,4 +1,5 @@
 # %%
+import ast
 import re
 import pandas as pd
 import numpy as np
@@ -53,6 +54,9 @@ valid_models = [
     "gssgdenet",
     "xgb",
     "optunaxgb",
+    "xgbes",
+    "gsxgb",
+    "gsxgbes",
 ]
 parser.add_argument(
     "--model",
@@ -127,21 +131,39 @@ models = args.model
 features = args.features
 
 FAMILY_PREFIXES = ("IPC", "GRAPH", "GS", "DISTANCES")
-MAX_SUB_LEN = 8
-CUT_LEN = 4
+# Parts of family names replaced by a short form (e.g. GRAPHipcnoLowOrder ->
+# GRAPHipcnLO, GSbrain -> GSbr). Anything not listed is kept.
+FAMILY_SHORT = {
+    "DISTANCES": "DIS",
+    "noLowOrder": "nLO",
+    "noHighOrder": "nHO",
+    "noAttLimb": "nAL",
+    "brain": "br",
+}
+# Sub-features whose first CUT_LEN letters would be the same
+SUB_SHORT = {
+    "ONLYCORTICALNETWORKS": "ONLYCOR",
+    "ONLYNETWORKS": "ONLYNET",
+}
+CUT_LEN = 3
 METRIC_SEP = "+"
-legend = {} 
- 
+legend = {}
+
+
+def short_family(token):
+    for long_name, short_name in FAMILY_SHORT.items():
+        token = token.replace(long_name, short_name)
+    return token
+
+
 def short_features(features):
     groups, family = {}, None
     for token in features.split("_"):
         if token.startswith(FAMILY_PREFIXES):
-            family = token
+            family = short_family(token)
             groups.setdefault(family, [])
         elif family is not None:
-            groups[family].append(
-                token if len(token) <= MAX_SUB_LEN else token[:CUT_LEN]
-            )
+            groups[family].append(SUB_SHORT.get(token, token[:CUT_LEN]))
     parts = [
         f"{fam}_{METRIC_SEP.join(subs)}" if subs else fam
         for fam, subs in groups.items()
@@ -180,6 +202,9 @@ for model_file in sorted(models_path.glob(filename_pattern)):
         continue
     is_agg = "_agg-" in model_file.name
     agg_label = "trial" if is_agg else "TR"
+    # Older scores files have no "confounds" column, so read it from the name
+    conf_match = re.search(r"_confounds-([^_]+)", model_file.name)
+    conf_label = f"conf-{conf_match.group(1)}" if conf_match else "noconf"
 
     df = pd.read_csv(model_file, sep=";", index_col=0)
     full = df["features"].iloc[0]
@@ -197,9 +222,71 @@ for model_file in sorted(models_path.glob(filename_pattern)):
 
     model_label = (
         f"{df['model'].iloc[0]} | {feats} | "
-        f"{df['dimred'].iloc[0]} | {agg_label}"
+        f"{df['dimred'].iloc[0]} | {agg_label} | {conf_label}"
     )
     scores[model_file.stem] = df.assign(model=model_label, model_id=i)
+
+################################################
+# Best hyperparameters
+################################################
+# Each outer split runs its own search, so there is one best value per split.
+# Values picked by few splits (grid) are shown as counts, values that differ
+# in almost every split (optuna ranges) as median [min - max].
+
+
+def parse_params(params_str):
+    # Newer numpy writes floats as np.float64(0.1): keep only the number
+    params_str = re.sub(r"np\.\w+\(([^()]*)\)", r"\1", params_str)
+    return ast.literal_eval(params_str)
+
+
+def summarize_values(values):
+    values = pd.Series(values)
+    n_splits = len(values)
+    is_numeric = pd.api.types.is_numeric_dtype(values)
+    if is_numeric and values.nunique() > 5:
+        return (
+            f"median {values.median():.3g} "
+            f"[{values.min():.3g} - {values.max():.3g}]"
+        )
+    counts = values.value_counts()
+    if is_numeric:
+        counts = counts.sort_index()
+    return ", ".join(
+        f"{v:.3g} ({c}/{n_splits})" if is_numeric else f"{v} ({c}/{n_splits})"
+        for v, c in counts.items()
+    )
+
+
+best_params_rows = []
+for t_scores in scores.values():
+    if "best_params" not in t_scores.columns:
+        continue
+    t_params = pd.DataFrame(
+        [parse_params(p) for p in t_scores["best_params"].dropna()]
+    )
+    for t_param in t_params.columns:
+        best_params_rows.append(
+            {
+                "model": t_scores["model"].iloc[0],
+                "param": t_param,
+                "n_splits": t_params[t_param].notna().sum(),
+                "selected": summarize_values(t_params[t_param].dropna()),
+            }
+        )
+
+if best_params_rows:
+    best_params_df = pd.DataFrame(best_params_rows)
+    with pd.option_context(
+        "display.max_rows", None,
+        "display.max_colwidth", None,
+        "display.width", None,
+    ):
+        print("\nBest hyperparameters per outer split:")
+        print(best_params_df.to_string(index=False))
+else:
+    best_params_df = None
+    print("\nNo hyperparameter search in the loaded models.")
 
 panel = plot_scores(*scores.values())
 
@@ -212,6 +299,10 @@ if features:
 
 if IS_SAVE:
     panel.save(out_path / f"{filename}.html")
+    if best_params_df is not None:
+        best_params_df.to_csv(
+            out_path / f"{filename}_best_params.csv", sep=";", index=False
+        )
 
 if IS_DISPLAY:
     panel.show()
