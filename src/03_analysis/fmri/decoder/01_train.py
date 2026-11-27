@@ -4,27 +4,30 @@ import logging
 import sys
 import time
 from argparse import ArgumentParser
+from contextlib import nullcontext
 from pathlib import Path
 from datatable import fread
 import joblib
+from joblib import parallel_config
 import numpy as np
 import optuna
 import pandas as pd
 from sklearn.model_selection import (
-    RepeatedStratifiedKFold,
     StratifiedGroupKFold,
-    RepeatedKFold,
-    train_test_split,
+    StratifiedKFold,
+    TunedThresholdClassifierCV,
 )
 from sklearn.svm import LinearSVC
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import BaggingClassifier
 from sklearn.multiclass import OneVsRestClassifier
 from sklearn.feature_selection import SelectFromModel
+from sklearn.cluster import FeatureAgglomeration
 import julearn
 from julearn import run_cross_validation
 from julearn.config import set_config
 from julearn.model_selection import RepeatedContinuousStratifiedGroupKFold
+from julearn.models import get_model
 from julearn.pipeline import PipelineCreator
 from julearn.utils.logging import configure_logging, logger, raise_error
 
@@ -47,7 +50,14 @@ start_time = time.time()
 
 parser = ArgumentParser(description="Run the predictive models.")
 
-valid_targets = ["BlankvsMS", "BlankvsSleep", "ALLvsMS", "ALLvsSleep", "BlankvsThought", "BlankvsSensation"]  # TODO
+valid_targets = [
+    "BlankvsMS",
+    "BlankvsSleep",
+    "ALLvsMS",
+    "ALLvsSleep",
+    "BlankvsThought",
+    "BlankvsSensation",
+]  # TODO
 parser.add_argument(
     "--target",
     metavar="target",
@@ -77,6 +87,8 @@ valid_models = [
     "gset",
     "gssvm",
     "gslinearsvm",
+    "gssvm_rbf",
+    "gssvm_rbf2",
     "linearsvchc",
     "logithc",
     "gslogit",
@@ -105,7 +117,6 @@ parser.add_argument(
     required=True,
 )
 
-
 valid_features = [  # TODO
     "IPC",
     "IPC_DEFAULT",
@@ -119,7 +130,6 @@ valid_features = [  # TODO
     "IPC_INTERNETWORK",
     "IPC_ONLYCORTICALNETWORKS",
     "IPC_ONLYNETWORKS",
-
     "IPCgsr",
     "IPCgsr_DEFAULT",
     "IPCgsr_VIS",
@@ -132,7 +142,6 @@ valid_features = [  # TODO
     "IPCgsr_INTERNETWORK",
     "IPCgsr_ONLYCORTICALNETWORKS",
     "IPCgsr_ONLYNETWORKS",
-
     "IPCnoHighOrder",
     "IPCnoHighOrder_VIS",
     "IPCnoHighOrder_SOMMOT",
@@ -140,13 +149,11 @@ valid_features = [  # TODO
     "IPCnoHighOrder_INTERNETWORK",
     "IPCnoHighOrder_ONLYCORTICALNETWORKS",
     "IPCnoHighOrder_ONLYNETWORKS",
-
     "IPCnoLowOrdernoAttLimb",
     "IPCnoLowOrdernoAttLimb_DEFAULT",
     "IPCnoLowOrdernoAttLimb_CONT",
     "IPCnoLowOrdernoAttLimb_INTERNETWORK",
     "IPCnoLowOrdernoAttLimb_ONLYCORTICALNETWORKS",
-
     "IPCnoLowOrder",
     "IPCnoLowOrder_DEFAULT",
     "IPCnoLowOrder_CONT",
@@ -155,33 +162,36 @@ valid_features = [  # TODO
     "IPCnoLowOrder_SALVENTATTN",
     "IPCnoLowOrder_INTERNETWORK",
     "IPCnoLowOrder_ONLYCORTICALNETWORKS",
-    
+    # IPCnoLowOrder without global signal regression
+    # (02_markers/IPC/01_compute_IPC_noLowOrder.yaml)
+    "IPCnoLowOrdernoGSR",
+    "IPCnoLowOrdernoGSR_DEFAULT",
+    "IPCnoLowOrdernoGSR_CONT",
+    "IPCnoLowOrdernoGSR_DORSATTN",
+    "IPCnoLowOrdernoGSR_LIMBIC",
+    "IPCnoLowOrdernoGSR_SALVENTATTN",
+    "IPCnoLowOrdernoGSR_INTERNETWORK",
+    "IPCnoLowOrdernoGSR_ONLYCORTICALNETWORKS",
     "DISTANCES",
     "DISTANCES_distance",
-    "DISTANCES_cluster_assigments",
-
+    "DISTANCES_cluster_assignments",
     "GSgm",
     "GSgm_mean",
     "GSgm_power",
     "GSgm_derivative",
-
     "GSwm",
     "GSwm_mean",
     "GSwm_power",
     "GSwm_derivative",
-
     "GScsf",
     "GScsf_mean",
     "GScsf_power",
     "GScsf_derivative",
-
     "GSbrain",
     "GSbrain_mean",
     "GSbrain_power",
     "GSbrain_derivative",
-
     "SUBJECT",
-
     "DISTANCEPARCELLED",
     "DISTANCEPARCELLED_DEFAULT",
     "DISTANCEPARCELLED_VIS",
@@ -190,7 +200,6 @@ valid_features = [  # TODO
     "DISTANCEPARCELLED_LIMBIC",
     "DISTANCEPARCELLED_SALVENTATTN",
     "DISTANCEPARCELLED_SOMMOT",
-
     "BOLD",
     "BOLD_DEFAULT",
     "BOLD_VIS",
@@ -200,9 +209,36 @@ valid_features = [  # TODO
     "BOLD_SALVENTATTN",
     "BOLD_SOMMOT",
     "BOLD_SUBCORTEX",
+    # 42 spheres of Demertzi et al. (2019), Table S2
+    # (02_markers/BOLD/01_compute_BOLD_spheres.yaml)
+    "BOLDspheres",
+    "BOLDspheres_DEFAULT",
+    "BOLDspheres_FRONTOPARIETAL",
+    "BOLDspheres_SALIENCE",
+    "BOLDspheres_AUDITORY",
+    "BOLDspheres_SENSORIMOTOR",
+    "BOLDspheres_VISUAL",
+    # root sum of squares of the edge time series: whole-brain co-fluctuation
+    # per TR, 1 feature (02_markers/RSS/01_compute_RSS.yaml)
+    "RSS",
+    # sliding window FC (02_markers/dFC): 20 s windows ending at each TR, and
+    # one 15 s window per trial ending at the probe (static, 1 TR per trial)
+    "dFC20",
+    "dFC20noLowOrder",
+    "dFC15static",
+    "dFC15staticnoLowOrder",
+    "LEIDA",
+    "LEIDA_DEFAULT",
+    "LEIDA_VIS",
+    "LEIDA_CONT",
+    "LEIDA_DORSATTN",
+    "LEIDA_LIMBIC",
+    "LEIDA_SALVENTATTN",
+    "LEIDA_SOMMOT",
+    "LEIDA_SUBCORTEX",
+    "LEIDA_ONLYCORTICALNETWORKS",
+    "LEIDA_ONLYNETWORKS",
 ]
-
-
 graph_families = [
     "GRAPHipc",
     "GRAPHipcgsr",
@@ -211,7 +247,6 @@ graph_families = [
     "GRAPHipcnoLowOrdernoAttLimb",
 ]
 graph_families += [f"{family}sum" for family in graph_families]
-
 graph_metrics = [
     # no threshold
     "STRENGTHSUNDSIGN",
@@ -231,14 +266,12 @@ graph_metrics = [
     # rich club (p = 0.2, klevel = 10)  # modify if defaults are not used
     "RICHCLUBWUP02K10",
 ]
-
 valid_features += graph_families
 valid_features += [
     f"{family}_{metric}"
     for family in graph_families
     for metric in graph_metrics
 ]
-
 parser.add_argument(
     "--feature",
     metavar="feature",
@@ -260,6 +293,10 @@ valid_dimred = [
     "selectkbest50",
     "cbpm",
     "sfm_lasso",
+    # one value per X type per TR: mean / variance over the type's columns
+    # (types split by network, see "Network types" below)
+    "netmean",
+    "netvar",
 ]
 parser.add_argument(
     "--dimred",
@@ -304,13 +341,35 @@ parser.add_argument(
 )
 
 parser.add_argument(
+    "--mil",
+    metavar="mil",
+    type=str,
+    choices=["min", "max", "MISVM", "miSVM", "MISVMrbf", "miSVMrbf"],
+    default=None,
+    help=(
+        "Multiple instance learning (bag = trial, instances = TRs). "
+        "'min'/'max': each trial is collapsed into one row with the min/max "
+        "of its TRs before the pipeline, then any --model is used "
+        "(embedded space). "
+        "'MISVM'/'miSVM': instance-space classifiers from misvm with a "
+        "linear kernel, --model is ignored. 'MISVMrbf'/'miSVMrbf': the same "
+        "with an rbf kernel (grid over C and gamma). "
+        "Cannot be used together with --aggregate."
+    ),
+)
+
+parser.add_argument(
     "--aggregate",
     metavar="aggregate",
     type=str,
-    choices=["trial"],
+    choices=["mean", "var"],
     default=None,
-    help="Average the TRs of each trial into one sample (one row per "
-    "subject and trial). Default: keep one sample per TR.",
+    help=(
+        "Collapse TRs of each trial into one row BEFORE the pipeline. "
+        "'mean': average across TRs (IS Collective). "
+        "'var': variance across TRs (bag instability). "
+        "Cannot be used together with --MIL."
+    ),
 )
 
 parser.add_argument(
@@ -324,14 +383,21 @@ parser.add_argument(
     "Default: no confound removal.",
 )
 
+parser.add_argument(
+    "--tune-threshold",
+    action="store_true",
+    help="Wrap the model in TunedThresholdClassifierCV: an inner CV picks "
+    "the decision threshold that maximizes balanced accuracy. AUC does not "
+    "change, only the predicted labels (BA, recall, f1...). About 6x slower. "
+    "Default: off (the model's own threshold, with class_weight='balanced').",
+)
+
 args = parser.parse_args()
 
 N_REPEATS = 5
 N_SPLITS = 5
-# Parallel workers for the inner grid search of the slow models (gsxgbes,
-# gssgdenet). The machine is shared: keep two jobs together under ~70 cores.
+# Parallel workers for the inner grid search of the slow models (eg., gsxgbes).
 N_JOBS_SEARCH = 32
-
 DEBUG_N_SUBJECTS = 5
 DEBUG_N_OPTUNA_TRIALS = 3
 
@@ -342,10 +408,11 @@ cv = args.cv
 dimred = args.dimred[0] if args.dimred is not None else None
 data_path = args.data
 out_path = args.out_path
+mil = args.mil
 IS_DEBUG_TEST = args.debug
 aggregate = args.aggregate
 confounds = args.confounds
-
+TUNE_THRESHOLD = args.tune_threshold
 
 # %%
 ################################################
@@ -359,7 +426,17 @@ features_suffix = "_".join(features_args)
 dimred_suffix = f"_dimred-{dimred}" if dimred else ""
 aggregate_suffix = f"_agg-{aggregate}" if aggregate else ""
 confounds_suffix = f"_confounds-{confounds}" if confounds else ""
+# Instance MIL (MISVM, miSVM...) is already in the model name
+# (model-milMISVM), so only the embedded min / max get a suffix
+mil_suffix = f"_mil-{mil}" if mil in ["min", "max"] else ""
+threshold_suffix = "_thr-tuned" if TUNE_THRESHOLD else ""
 
+# min/max: trials collapsed to one row before the pipeline (embedded space)
+# MI-SVM / mi-SVM: replace the --model classifier (instance space)
+MIL_EMBEDDED_METHODS = ["min", "max"]
+MIL_INSTANCE_METHODS = ["MISVM", "miSVM", "MISVMrbf", "miSVMrbf"]
+if mil in MIL_INSTANCE_METHODS:
+    model_name = f"mil{mil}"
 
 filename_path = f"cv_{cv}"
 filename_suffix = (
@@ -370,8 +447,9 @@ filename_suffix = (
     f"{dimred_suffix}"
     f"{aggregate_suffix}"
     f"{confounds_suffix}"
+    f"{mil_suffix}"
+    f"{threshold_suffix}"
 )
-
 
 out_path = out_path / filename_path
 out_path.mkdir(parents=True, exist_ok=True)
@@ -410,10 +488,22 @@ else:
 
 logger.info(f"Model: {model_name}")
 logger.info(f"Features: {features_args}")
-
 logger.info(f"Dimensionality Reduction: {dimred if dimred else 'None'}")
 logger.info(f"Cross-Validation: {cv if cv else 'None'}")
 logger.info(f"Confounds: {confounds if confounds else 'None'}")
+logger.info(f"Tune decision threshold (balanced accuracy): {TUNE_THRESHOLD}")
+logger.info(f"MIL: {mil if mil else 'None'}")
+
+# MIL needs the TRs of each trial (the instances of the bag)
+if mil is not None and aggregate is not None:
+    raise_error(
+        "--mil cannot be used with --aggregate: MIL needs the TRs of each "
+        "trial as the instances of the bag."
+    )
+if mil in MIL_INSTANCE_METHODS:
+    logger.warning(
+        f"--mil {mil} is the classifier: --model {args.model} is ignored."
+    )
 
 # The subject columns of a left-out subject are all 0, so the confound model
 # removes nothing subject-specific from the test fold
@@ -422,7 +512,6 @@ if confounds == "subject" and cv == "loso":
         "--confounds subject does not work with --cv loso: the test subject "
         "is not in the training fold."
     )
-
 
 if IS_DEBUG_TEST:
     logger.warning(
@@ -434,14 +523,14 @@ if IS_DEBUG_TEST:
 
 ## Read features
 TASK_COLS = [
-            "n_trial",
-            "event",
-            "seconds_to_probe",
-            "response_prompt",
-            "rt_prompt",
-            "response_arousal",
-            "rt_arousal",
-        ]
+    "n_trial",
+    "event",
+    "seconds_to_probe",
+    "response_prompt",
+    "rt_prompt",
+    "response_arousal",
+    "rt_arousal",
+]
 
 df = None
 read_features = []
@@ -456,8 +545,7 @@ for this_feature in features_args:
     col_rename = {
         col: f"{this_feature}_{col}"
         for col in t_df.columns
-        if col
-        not in TASK_COLS
+        if col not in TASK_COLS
     }
     t_df = t_df.rename(columns=col_rename)
     if df is None:
@@ -468,6 +556,18 @@ for this_feature in features_args:
         ]
         df = df.join(t_df[columns_to_merge], how="inner")
     read_features.append(this_feature)
+
+# Connectivity files (IPC*) contain the connection of each region with itself
+# (e.g. IPC_DEFAULT_LH_Default_1~LH_Default_1), which is always 1. Constant
+# columns add nothing to any model, but they would dilute --dimred netmean /
+# netvar (more for small networks), so they are dropped here.
+self_edges = [
+    c for c in df.columns
+    if c.count("~") == 1 and c.split("~")[0].endswith("_" + c.split("~")[1])
+]
+if self_edges:
+    df = df.drop(columns=self_edges)
+    logger.info(f"Dropped {len(self_edges)} self-connection columns (always 1)")
 
 # TODO: fix the logic so no matter which labels,
 # only relevant subjects are kept.
@@ -543,10 +643,16 @@ logger.info(
     f"Target Window: {window_start}s - {window_end}s | Total Obs: {len(df)} | "
     f"Avg TRs/Trial: {counts.mean():.2f} | {counts.value_counts().to_dict()}"
 )
-# Aggregate TRs of the trial into 1 value (if specified)
-if aggregate == "trial":
+# Aggregate TRs of the trial into 1 value (if specified). --mil min/max
+# (embedded space) also collapses each trial (bag) into one row here, so no
+# TR is duplicated and the CV / scores are per trial, as with --aggregate.
+
+# The difference is that --aggregate collapses all TR into one, while min/max
+# choses the min or max from all the TR (no agregation and actual values).
+
+if aggregate or mil in MIL_EMBEDDED_METHODS:
     keys = ["subject", "n_trial"]
- 
+
     feature_cols = [c for c in df.columns if c not in TASK_COLS]
     first_cols = [
         c
@@ -555,11 +661,19 @@ if aggregate == "trial":
     ]
     n_trs = len(df)
     grouped = df.groupby(keys)
-    df_agg = grouped[feature_cols].mean().join(grouped[first_cols].first())
+    if aggregate == "mean":
+        df_agg = grouped[feature_cols].mean().join(grouped[first_cols].first())
+    elif aggregate == "var":
+        df_agg = grouped[feature_cols].var().join(grouped[first_cols].first())
+    elif mil in MIL_EMBEDDED_METHODS:
+        from ml.mil import embed_bags
+
+        df_agg = embed_bags(df, mil, keys, feature_cols, first_cols)
 
     df = df_agg.reset_index("n_trial")
     logger.info(
-        f"Aggregated per trial: {n_trs} TRs -> {len(df)} samples "
+        f"Aggregated per trial ({aggregate or f'mil-{mil}'}): "
+        f"{n_trs} TRs -> {len(df)} samples "
         f"({df.index.nunique()} subjects)"
     )
 
@@ -592,7 +706,7 @@ for t_feature in features_args:
         # TODO: add subfeature type logic here
         # For now, we just use the feature family as the type
         X_types[t_feature] = [f"{t_feature}_.*"]
-    
+
     # Loading only some subfeatures from that feature family
     else:
         if t_subfeature in [
@@ -605,6 +719,12 @@ for t_feature in features_args:
             "SOMMOT",
             "SUBCORTEX",
             "INTERNETWORK",
+            # networks of the Demertzi et al. (2019) spheres (BOLDspheres)
+            "FRONTOPARIETAL",
+            "SALIENCE",
+            "AUDITORY",
+            "SENSORIMOTOR",
+            "VISUAL",
         ]:
             X.append(f"{t_feature}_{t_subfeature}_.*")
             if t_feature not in X_types:
@@ -633,11 +753,11 @@ for t_feature in features_args:
                 ]
             )
         elif t_subfeature in ["mean", "power", "derivative"]:
-            if t_feature == "GS":
+            if t_feature == "GSgm":
                 t_feature_expand = "global_signal"
-            elif t_feature == "WM":
+            elif t_feature == "GSwm":
                 t_feature_expand = "white_matter"
-            elif t_feature == "CSF":
+            elif t_feature == "GScsf":
                 t_feature_expand = "csf"
             X.append(f"{t_feature_expand}_{t_subfeature.lower()}.*")
             if t_feature_expand not in X_types:
@@ -645,7 +765,7 @@ for t_feature in features_args:
             X_types[f"{t_feature_expand}"].extend(
                 [f"{t_feature_expand}_{t_subfeature.lower()}.*"]
             )
-        elif t_subfeature in ["distance", "cluster_assigments"]:
+        elif t_subfeature in ["distance", "cluster_assignments"]:
             X.append(f"{t_feature}_{t_subfeature.lower()}.*")
             if t_feature not in X_types:
                 X_types[t_feature] = []
@@ -658,19 +778,111 @@ for t_feature in features_args:
                 X_types[t_feature] = []
             X_types[f"{t_feature}"].extend([f"{t_feature}_{t_subfeature}_.*"])
 
+################################################
+# Network types (only for --dimred netmean / netvar)
+################################################
+# Each family is split into one X type per network found in its column
+# names: within-network columns ({family}_{NETWORK}_..., e.g. IPC_DEFAULT_ or
+# BOLD_DEFAULT_) and, for connectivity, between-network pairs
+# ({family}_INTERNETWORK_{A}_{B}_..., e.g. IPC_INTERNETWORK_Cont_Default_).
+# A family without network names (e.g. DISTANCES, GRAPH) stays one type.
+# Every type with more than one column is then averaged (netmean) or its
+# variance across columns is taken (netvar), giving one value per type per TR.
+NETWORK_DIMRED = ["netmean", "netvar"]
+NETWORK_NAMES = [
+    # Schaefer 7 networks + Tian subcortex (SUBCORTEX; SUBCORTICAL in BOLD.jay
+    # files joined before 2026-11-25)
+    "DEFAULT",
+    "VIS",
+    "CONT",
+    "DORSATTN",
+    "LIMBIC",
+    "SALVENTATTN",
+    "SOMMOT",
+    "SUBCORTEX",
+    "SUBCORTICAL",
+    # Demertzi et al. (2019) spheres (01_compute_BOLD_spheres.yaml)
+    "FRONTOPARIETAL",
+    "SALIENCE",
+    "AUDITORY",
+    "SENSORIMOTOR",
+    "VISUAL",
+]
+pooled_types = []  # types reduced to one value by netmean / netvar
+if dimred in NETWORK_DIMRED:
+    net_regex = "|".join(NETWORK_NAMES)
+    split_X_types = {}
+    for t_type, t_patterns in X_types.items():
+        t_cols = [
+            c for c in df.columns
+            if any(re.fullmatch(p, c) for p in t_patterns)
+        ]
+        groups = {}
+        for col in t_cols:
+            match = re.match(
+                rf"{re.escape(t_type)}_"
+                rf"(INTERNETWORK_[A-Za-z]+_[A-Za-z]+|{net_regex})_",
+                col,
+            )
+            groups.setdefault(match.group(1) if match else None, []).append(
+                col
+            )
+        for group, cols in groups.items():
+            if group is None:
+                # columns without a network name: the family type itself
+                new_type = t_type
+                split_X_types[new_type] = (
+                    t_patterns
+                    if len(groups) == 1
+                    else [re.escape(c) for c in cols]
+                )
+            else:
+                new_type = f"{t_type}_{group}"
+                split_X_types[new_type] = [
+                    rf"{re.escape(t_type)}_{group}_.*"
+                ]
+            if len(cols) > 1:
+                pooled_types.append(new_type)
+            logger.info(
+                f"Network type {new_type}: {len(cols)} columns"
+                + (" -> 1" if len(cols) > 1 else " (kept as is)")
+            )
+    X_types = split_X_types
+
+# Feature types only (before adding the bag / confound columns)
+feature_types = list(X_types.keys())
+
+################################################
+# Multiple instance learning (optional)
+################################################
+# Instance space (MISVM / miSVM): bag = trial (subject + n_trial). The bag
+# ID is passed as an X column of type "bag" so the classifier can group the
+# TRs inside the pipeline. (min/max were already collapsed per trial above.)
+if mil in MIL_INSTANCE_METHODS:
+    df["mil_bag"] = df.groupby(["subject", "n_trial"]).ngroup()
+    X.append("mil_bag")
+    X_types["bag"] = ["mil_bag"]
+    logger.info(f"MIL: {df['mil_bag'].nunique()} bags (trials)")
 
 ################################################
 # General pipeline (applicable to any models)
 ################################################
 
-creator = PipelineCreator(problem_type="classification", apply_to="*")
+# Instance-space MIL: the bag column has to reach the classifier, so the
+# preprocessing steps only apply to the feature types (the bag column is
+# passed through unchanged).
+creator = PipelineCreator(
+    problem_type="classification",
+    apply_to=feature_types if mil in MIL_INSTANCE_METHODS else "*",
+)
+
 # Regress the confounds out of every feature type before z-scoring. The
 # confound model is fitted on the training fold only, and the confound
 # columns are dropped afterwards (keep_confounds=False).
 if confounds is not None:
     creator.add(
         "confound_removal",
-        apply_to=list(X_types.keys()),
+        apply_to=feature_types,
         confounds="confound",
     )
 creator.add("zscore")
@@ -692,24 +904,48 @@ scoring = [
 ################################################
 # Feature dimensionality reduction (optional)
 ################################################
-# TODO: will this be done by X_types automatically?
-
-if dimred == "pca":
-    creator.add("pca")
-elif dimred == "pca95":
-    creator.add("pca", n_components=0.95)
-elif dimred == "pca90":
-    creator.add("pca", n_components=0.90)
-elif dimred == "pca85":
-    creator.add("pca", n_components=0.85)
-elif dimred == "pca80":
-    creator.add("pca", n_components=0.80)
-elif dimred == "selectkbest10":
-    creator.add("select_k", k=10)
-elif dimred == "selectkbest20":
-    creator.add("select_k", k=20)
-elif dimred == "selectkbest50":
-    creator.add("select_k", k=50)
+# PCA and SelectKBest are applied to each feature type (family) separately:
+# one step per type, e.g. --feature IPCnoLowOrder GRAPHipc gives one PCA on
+# the IPCnoLowOrder columns and another one on the GRAPHipc columns.
+# Subfeatures of the same family (e.g. GRAPHipc_X GRAPHipc_Y) share one type,
+# so they stay together. With a single family this is the same as before.
+# For selectkbest, k is per family (a family with fewer than k columns keeps
+# all of them, sklearn only warns). cbpm and sfm_lasso still use all
+# features together.
+per_type_dimred = {
+    "pca": ("pca", {}),
+    "pca95": ("pca", {"n_components": 0.95}),
+    "pca90": ("pca", {"n_components": 0.90}),
+    "pca85": ("pca", {"n_components": 0.85}),
+    "pca80": ("pca", {"n_components": 0.80}),
+    "selectkbest10": ("select_k", {"k": 10}),
+    "selectkbest20": ("select_k", {"k": 20}),
+    "selectkbest50": ("select_k", {"k": 50}),
+}
+if dimred in per_type_dimred:
+    step, step_params = per_type_dimred[dimred]
+    for t_type in feature_types:
+        creator.add(step, apply_to=t_type, **step_params)
+    logger.info(f"Dimred {dimred}: one {step} step per type {feature_types}")
+elif dimred in NETWORK_DIMRED:
+    # FeatureAgglomeration with one cluster pools all columns of a type with
+    # pooling_func (per TR, nothing is learned from the labels). The inputs
+    # were z-scored above (per column, on the training fold), so this is the
+    # mean / variance of the standardized columns. The pooled values are
+    # z-scored again so all features have the same scale for the model.
+    pooling_func = np.mean if dimred == "netmean" else np.var
+    for t_type in pooled_types:
+        creator.add(
+            FeatureAgglomeration(n_clusters=1, pooling_func=pooling_func),
+            apply_to=t_type,
+            name=f"{dimred}_{t_type}",
+        )
+    # pooled outputs get julearn's default type "continuous"
+    creator.add("zscore", apply_to=[*feature_types, "continuous"])
+    logger.info(
+        f"Dimred {dimred}: {len(pooled_types)} pooled types, "
+        f"{len(feature_types) - len(pooled_types)} single-column types kept"
+    )
 elif dimred == "cbpm":
     creator.add(
         "cbpm",
@@ -726,21 +962,119 @@ elif dimred == "sfm_lasso":
 # Define model for binary clasification
 ################################################
 search_params = None
+# joblib backend of the inner search (None: default, worker processes)
+search_backend = None
+# Parallel jobs over the outer CV folds (None: one fold after the other)
+cv_n_jobs = None
 
-if model_name in ["rf", "et"]:
-    creator.add(model_name, class_weight="balanced", random_state=42)
+# Decision threshold (only with --tune-threshold; otherwise the model is
+# added as it is and uses its own threshold). Every model (except the dummy
+# baselines) is wrapped in sklearn's TunedThresholdClassifierCV. Hyperparameters are still selected
+# on AUC, which does not depend on the threshold. Then, inside each training
+# fold, an inner CV picks the threshold that maximizes balanced accuracy and
+# the model is refitted on the whole training fold. The scores (proba /
+# decision), and so AUC, do not change; the predicted labels (balanced
+# accuracy, recall, f1...) use the tuned threshold. The inner CV is grouped,
+# so the TRs of a trial (kfold) or a subject (loso) stay together; the groups
+# reach it through sklearn's metadata routing.
+THRESHOLD_SCORING = "balanced_accuracy"
+THRESHOLD_CV_SPLITS = 5
+if IS_DEBUG_TEST:
+    # --debug keeps DEBUG_N_SUBJECTS subjects: with loso a training fold has
+    # only 4 subjects, too few groups for 5 threshold folds
+    THRESHOLD_CV_SPLITS = 3
+
+
+def add_model(model, name, apply_to=None, grouped=True, **params):
+    """Add the model to the creator (wrapped in TunedThresholdClassifierCV
+    with --tune-threshold).
+
+    model is a julearn model name (e.g. "rf") or an estimator. params are
+    the model's own parameters (lists / tuples are tuned by the search); with
+    the wrapper they get its "estimator__" prefix. grouped=False for the
+    optuna searches, which don't receive the groups: their threshold CV is
+    then ungrouped, like their search CV.
+    """
+    if isinstance(model, str):
+        model = get_model(model, "classification")
+    if not TUNE_THRESHOLD:
+        step_params = dict(params)
+        if apply_to is not None:
+            step_params["apply_to"] = apply_to
+        creator.add(model, name=name, **step_params)
+        return
+    # --cv nosplit has no groups (its outer CV is ungrouped too)
+    grouped = grouped and cv != "nosplit"
+    threshold_cv = (StratifiedGroupKFold if grouped else StratifiedKFold)(
+        n_splits=THRESHOLD_CV_SPLITS, shuffle=True, random_state=42
+    )
+    wrapped = TunedThresholdClassifierCV(
+        model, scoring=THRESHOLD_SCORING, cv=threshold_cv
+    )
+    step_params = {f"estimator__{k}": v for k, v in params.items()}
+    if apply_to is not None:
+        step_params["apply_to"] = apply_to
+    creator.add(wrapped, name=name, **step_params)
+
+
+# Instance-space MIL: gets all columns (features + bag ID) and returns the
+# bag score for every TR of the bag
+if mil in MIL_INSTANCE_METHODS:
+    from ml.mil import MILInstanceClassifier
+
+    # "MISVMrbf" -> method "MISVM" with an rbf kernel
+    mil_kernel = "rbf" if mil.endswith("rbf") else "linear"
+    mil_grid = {
+        # C=1 is left out: with the balanced class weights it regularizes so
+        # much that the scores are almost constant (all trials one class)
+        "C": [10, 100, 1000],
+    }
+    if mil_kernel == "rbf":
+        # rbf width as a multiple of sklearn's gamma="scale"
+        # (1 / (n_features * variance of X)), computed on the training data
+        # inside fit, so it adapts to the number of features after dimred
+        mil_grid["gamma_scale"] = [0.1, 1, 10]
+    add_model(
+        MILInstanceClassifier(
+            method=mil.removesuffix("rbf"),
+            kernel=mil_kernel,
+            max_iters=50,
+            class_weight="balanced",
+            bag_type="bag",
+        ),
+        name=model_name,
+        apply_to="*",
+        **mil_grid,
+    )
+    search_params = {
+        "kind": "grid",
+        "scoring": "roc_auc",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+    }
+    # misvm fits are slow (one QP per fit): run the outer folds in parallel
+    # worker processes, each fitting its grid search sequentially
+    cv_n_jobs = N_JOBS_SEARCH
+
+elif model_name in ["rf", "et"]:
+    add_model(
+        model_name, name=model_name, class_weight="balanced", random_state=42
+    )
 
 elif model_name == "svm":
-    creator.add(
-        model_name, probability=True, class_weight="balanced", random_state=42
+    add_model(
+        model_name,
+        name=model_name,
+        probability=True,
+        class_weight="balanced",
+        random_state=42,
     )
 
 elif model_name == "linearsvm":
     model = LinearSVC()
-    creator.add(
+    add_model(
         model,
         name="linearsvc",
-        C=0.001,
+        C=0.01,
         dual=False,
         penalty="l1",
     )
@@ -749,8 +1083,9 @@ elif model_name == "gsrf":
     n_estimators = [200, 500]
     criterion = ["gini", "entropy", "log_loss"]
     max_features = ["sqrt", "log2"]
-    creator.add(
+    add_model(
         "rf",
+        name="rf",
         n_estimators=n_estimators,
         criterion=criterion,
         max_features=max_features,
@@ -768,14 +1103,15 @@ elif model_name == "gset":
     n_estimators = [200, 500]
     max_features = ["sqrt", "log2"]
     criterion = ["gini", "entropy", "log_loss"]
-    creator.add(
+    add_model(
         "et",
+        name="et",
         n_estimators=n_estimators,
         criterion=criterion,
         max_features=max_features,
         n_jobs=1,
         random_state=42,
-        class_weight='balanced,'
+        class_weight="balanced",
     )
     search_params = {
         "kind": "grid",
@@ -784,8 +1120,9 @@ elif model_name == "gset":
     }
 
 elif model_name == "gssvm":
-    creator.add(
+    add_model(
         "svm",
+        name="svm",
         C=[0.0001, 0.001, 0.01, 0.1, 1, 10, 100, 1000, 10000, 1000000],
         kernel="linear",
         probability=True,
@@ -798,9 +1135,52 @@ elif model_name == "gssvm":
         "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
     }
 
+elif model_name == "gssvm_rbf":
+    # Nonlinear SVM (rbf kernel), C and gamma tuned by a grouped grid search.
+    # Small grid (3 x 3) to keep the run time reasonable; gamma="scale" is
+    # 1 / (n_features * variance of X), ~1/n_features for z-scored features.
+    # No probability=True: it fits 5 extra internal models per fit just for
+    # predict_proba; AUC uses the decision function instead. Use it with
+    # --aggregate mean (one row per trial): per TR it would take days.
+    add_model(
+        "svm",
+        name="svm",
+        C=[0.1, 1, 10],
+        gamma=[1e-4, "scale", 1e-3],
+        kernel="rbf",
+        class_weight="balanced",
+        random_state=42,
+    )
+    search_params = {
+        "kind": "grid",
+        "scoring": "roc_auc",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+        "n_jobs": 8,
+    }
+
+elif model_name == "gssvm_rbf2":
+    # Same as gssvm_rbf with the grid moved further out: in gssvm_rbf every
+    # LOSO fold chose the grid edge (C=10, gamma=1e-4). Smaller gamma makes
+    # the rbf kernel closer to linear.
+    add_model(
+        "svm",
+        name="svm",
+        C=[10, 100, 1000],
+        gamma=[1e-5, 3e-5, 1e-4],
+        kernel="rbf",
+        class_weight="balanced",
+        random_state=42,
+    )
+    search_params = {
+        "kind": "grid",
+        "scoring": "roc_auc",
+        "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
+        "n_jobs": 8,
+    }
+
 elif model_name == "gslinearsvm":
     model = LinearSVC()
-    creator.add(
+    add_model(
         model,
         name="linearsvc",
         C=[0.0001, 0.001, 0.01, 0.1, 1, 10, 100, 1000, 10000, 1000000],
@@ -817,7 +1197,7 @@ elif model_name == "gslinearsvm":
 
 elif model_name == "linearsvchc":
     model = LinearSVCHeuristicC()
-    creator.add(
+    add_model(
         model,
         name="linearsvcheuristicc",
         dual=False,
@@ -827,7 +1207,7 @@ elif model_name == "linearsvchc":
 
 elif model_name == "logithc":
     model = LogisticRegressionHeuristicC()
-    creator.add(
+    add_model(
         model,
         name="logithc",
         dual=False,
@@ -838,8 +1218,9 @@ elif model_name == "logithc":
     )
 
 elif model_name == "gslogit":
-    creator.add(
+    add_model(
         "logit",
+        name="logit",
         C=[1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1, 1],
         penalty="l1",
         solver="liblinear",
@@ -860,14 +1241,16 @@ elif model_name == "dummy_stratified":
     creator.add("dummy", strategy="stratified", random_state=42)
 
 elif model_name == "optunasvm_rbf":
-    creator.add(
+    add_model(
         "svm",
+        name="svm",
+        grouped=False,
         C=(0.0001, 10000, "log-uniform"),
         kernel="rbf",
         gamma=(1e-7, 1000, "log-uniform"),
         probability=True,
         random_state=42,
-        class_weight='balanced',
+        class_weight="balanced",
     )
     search_params = {
         "kind": "optuna",
@@ -876,17 +1259,19 @@ elif model_name == "optunasvm_rbf":
         # julearn's OptunaSearchCV doesn't receive groups (no metadata
         # routing), so the inner CV can't be grouped: default ungrouped
         # 5-fold. Inner folds leak TRs of a trial unless --aggregate trial.
-        "random_state": 42, 
+        "random_state": 42,
     }
 
 elif model_name == "optunasvm":
-    creator.add(
+    add_model(
         "svm",
+        name="svm",
+        grouped=False,
         C=(0.0001, 10000, "log-uniform"),
         kernel="linear",
         probability=True,
         random_state=42,
-        class_weight='balanced',
+        class_weight="balanced",
     )
     search_params = {
         "kind": "optuna",
@@ -899,11 +1284,12 @@ elif model_name == "optunasvm":
     }
 
 elif model_name == "ridge":
-    creator.add("ridge", class_weight="balanced")
+    add_model("ridge", name="ridge", class_weight="balanced")
 
 elif model_name == "gsridge":
-    creator.add(
+    add_model(
         "ridge",
+        name="ridge",
         alpha=[1e-2, 1e-1, 1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7],
         class_weight="balanced",
     )
@@ -917,8 +1303,9 @@ elif model_name == "gsridge":
     }
 
 elif model_name == "sgdenet":
-    creator.add(
+    add_model(
         "sgd",
+        name="sgd",
         loss="log_loss",
         penalty="elasticnet",
         # Same as gssgdenet: the default max_iter=1000 may stop before
@@ -926,12 +1313,13 @@ elif model_name == "sgdenet":
         max_iter=5000,
         tol=1e-4,
         class_weight="balanced",
-        random_state=42
-        )
+        random_state=42,
+    )
 
 elif model_name == "gssgdenet":
-    creator.add(
+    add_model(
         "sgd",
+        name="sgd",
         loss="log_loss",
         penalty="elasticnet",
         alpha=[1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1],
@@ -963,7 +1351,7 @@ elif model_name == "lda":
             priors=[0.5, 0.5],
         )
     )
-    creator.add(model, name="lda")
+    add_model(model, name="lda")
 
 # Bagged logithc: each of the n_estimators models is fitted on a bootstrap
 # sample of the rows and a random 10% of the features (all features are used
@@ -978,7 +1366,7 @@ elif model_name == "baglogit":
         random_state=42,
     )
     model = BaggingClassifier(estimator=base_model)
-    creator.add(
+    add_model(
         model,
         name="baglogit",
         n_estimators=200,
@@ -996,7 +1384,7 @@ elif model_name == "xgb":
     from ml.xgb import XGBClassifierBalanced
 
     model = XGBClassifierBalanced()
-    creator.add(
+    add_model(
         model,
         name="xgb",
         n_estimators=300,
@@ -1013,9 +1401,10 @@ elif model_name == "optunaxgb":
     from ml.xgb import XGBClassifierBalanced
 
     model = XGBClassifierBalanced()
-    creator.add(
+    add_model(
         model,
         name="xgb",
+        grouped=False,
         n_estimators=(100, 1000, "uniform"),
         max_depth=(2, 8, "uniform"),
         learning_rate=(1e-3, 0.3, "log-uniform"),
@@ -1029,7 +1418,7 @@ elif model_name == "optunaxgb":
     )
     search_params = {
         "kind": "optuna",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "n_trials": 50,
         # julearn's OptunaSearchCV doesn't receive groups (no metadata
         # routing), so the inner CV can't be grouped: default ungrouped
@@ -1043,7 +1432,7 @@ elif model_name == "gsxgb":
     from ml.xgb import XGBClassifierBalanced
 
     model = XGBClassifierBalanced()
-    creator.add(
+    add_model(
         model,
         name="xgb",
         max_depth=[2, 3, 4],
@@ -1057,7 +1446,7 @@ elif model_name == "gsxgb":
     )
     search_params = {
         "kind": "grid",
-        "scoring": "balanced_accuracy",
+        "scoring": "roc_auc",
         "cv": StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42),
     }
 
@@ -1088,7 +1477,7 @@ elif model_name in ["xgbes", "gsxgbes"]:
             early_stopping_rounds=10,
             random_state=42,
         )
-        creator.add(model, name="xgb")
+        add_model(model, name="xgb")
     else:
         # Early stopping picks the number of trees (n_estimators is only
         # the cap); the grid tunes tree size, leaf size, feature subsampling
@@ -1109,7 +1498,7 @@ elif model_name in ["xgbes", "gsxgbes"]:
         # Inside the grid search, groups only reach the early-stopping
         # train/validation split if the model requests them
         model.set_fit_request(groups=True)
-        creator.add(
+        add_model(
             model,
             name="xgb",
             max_depth=[2, 3, 4],
@@ -1119,12 +1508,13 @@ elif model_name in ["xgbes", "gsxgbes"]:
             min_child_weight=[1, 5],
             colsample_bytree=[0.5, 0.8],
         )
-        # Kept on balanced accuracy, not AUC: scale_pos_weight mostly shifts
-        # the decision threshold and barely changes the ranking, so AUC
-        # could not tell its values apart.
+        # Selected on AUC like the other models (the threshold is tuned by
+        # TunedThresholdClassifierCV with --tune-threshold). scale_pos_weight mostly shifts the
+        # threshold and barely changes the ranking, so AUC may not tell its
+        # values apart (it could be fixed to 1 to cut the grid by 3).
         search_params = {
             "kind": "grid",
-            "scoring": "balanced_accuracy",
+            "scoring": "roc_auc",
             "cv": StratifiedGroupKFold(
                 n_splits=5, shuffle=True, random_state=42
             ),
@@ -1135,6 +1525,12 @@ elif model_name in ["xgbes", "gsxgbes"]:
             # "all" clones them up front in the main thread.
             "pre_dispatch": "all",
         }
+        # The classifier-tag fix above only exists in this process. The
+        # default joblib workers are new processes without it, so the AUC
+        # scorer and TunedThresholdClassifierCV see a regressor there and
+        # fail. Threads share the fix (xgboost releases the GIL while
+        # training, so the threads still run in parallel).
+        search_backend = "threading"
 
 else:
     raise_error(
@@ -1144,9 +1540,26 @@ else:
 # julearn bug (since 0.3.5): its vendored OptunaSearchCV lost the @property
 # on these methods, so sklearn's scorers call e.g. predict(X) on a method that
 # takes no X and every outer test score is NaN. Put the properties back as in
-# julearn 0.3.4.
+# julearn 0.3.4. Only for the affected versions: in the released julearn
+# 0.3.6 these methods take X again, and a property would break them.
+# julearn 0.3.6 bug: the methods always exist, even when the model doesn't
+# have them (e.g. xgb has no decision_function). sklearn's AUC scorer then
+# calls decision_function and the outer roc_auc / average_precision are NaN.
+# Expose each method only if the model has it, as sklearn's GridSearchCV does.
 if search_params is not None and search_params.get("kind") == "optuna":
+    import inspect
+
+    from sklearn.utils.metaestimators import available_if
+
     from julearn.external.optuna_searchcv import OptunaSearchCV
+
+    def _search_has(attr):
+        def check(self):
+            return hasattr(
+                getattr(self, "best_estimator_", self.estimator), attr
+            )
+
+        return check
 
     for method in [
         "decision_function",
@@ -1157,8 +1570,12 @@ if search_params is not None and search_params.get("kind") == "optuna":
         "transform",
     ]:
         func = OptunaSearchCV.__dict__[method]
-        if not isinstance(func, property):
+        if isinstance(func, property):
+            continue
+        if "X" not in inspect.signature(func).parameters:
             setattr(OptunaSearchCV, method, property(func))
+        else:
+            setattr(OptunaSearchCV, method, available_if(_search_has(method))(func))
 
 if (
     IS_DEBUG_TEST
@@ -1278,21 +1695,27 @@ logger.info(
     f"Class balance going into CV: {df['response_prompt'].value_counts().to_dict()} "
     f"| pos ({pos_labels}):neg = {n_pos}:{n_neg} = 1:{n_neg / n_pos:.2f}"
 )
-out = run_cross_validation(
-    X=X,
-    y="response_prompt",
-    data=df,
-    X_types=X_types,
-    pos_labels=pos_labels,
-    model=creator,
-    cv=cv_splitter,
-    scoring=scoring,
-    groups=groups_col,
-    return_train_score=True,
-    return_estimator="all",
-    return_inspector=True,
-    search_params=search_params,
-)
+with (
+    parallel_config(backend=search_backend)
+    if search_backend is not None
+    else nullcontext()
+):
+    out = run_cross_validation(
+        X=X,
+        y="response_prompt",
+        data=df,
+        X_types=X_types,
+        pos_labels=pos_labels,
+        model=creator,
+        cv=cv_splitter,
+        scoring=scoring,
+        groups=groups_col,
+        return_train_score=True,
+        return_estimator="all",
+        return_inspector=True,
+        search_params=search_params,
+        n_jobs=cv_n_jobs,
+    )
 
 ################################################
 # Export Model
@@ -1318,6 +1741,21 @@ if search_params is not None:
             + res[["params", "mean_test_score", "std_test_score"]].to_string()
         )
 
+# Decision threshold chosen by TunedThresholdClassifierCV in each outer fold
+# (on predict_proba of the positive class if the model has it, else on
+# decision_function). NaN for the dummy models, which are not wrapped.
+scores["tune_threshold"] = TUNE_THRESHOLD
+if TUNE_THRESHOLD:
+    thresholds = []
+    for e in scores["estimator"]:
+        model_step = getattr(e, "best_estimator_", e)[-1]
+        thresholds.append(getattr(model_step, "best_threshold_", np.nan))
+    scores["best_threshold"] = thresholds
+    logger.info(
+        f"Tuned decision threshold ({THRESHOLD_SCORING}) per fold: "
+        f"{np.round(thresholds, 3).tolist()}"
+    )
+
 scores["cv_kind"] = cv
 scores["model"] = model_name
 scores["target"] = target_args
@@ -1326,6 +1764,7 @@ scores["features"] = features_suffix
 scores["dimred"] = dimred if dimred else "None"
 scores["aggregate"] = aggregate if aggregate else "None"
 scores["confounds"] = confounds if confounds else "None"
+scores["mil"] = mil if mil else "None"
 
 
 logger.info(f"Scores shape: {scores.shape}")
@@ -1346,7 +1785,12 @@ try:
     for prefix, func in fold_outputs.items():
         if not hasattr(inspector.folds, func):
             continue
-        t_df = getattr(inspector.folds, func)()
+        try:
+            t_df = getattr(inspector.folds, func)()
+        except AttributeError:
+            # OptunaSearchCV (julearn 0.3.6) always has decision_function /
+            # predict_proba, even when its model doesn't (e.g. xgb)
+            continue
         target = t_df.pop("target")
         t_df.columns = [f"{prefix}_{c}" for c in t_df.columns]
         fold_predictions.append(t_df)
@@ -1395,3 +1839,5 @@ logger.info(
     )
 )
 logger.info("Done!")
+
+# %%

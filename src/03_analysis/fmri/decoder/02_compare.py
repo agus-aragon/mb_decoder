@@ -41,6 +41,8 @@ valid_models = [
     "gset",
     "gssvm",
     "gslinearsvm",
+    "gssvm_rbf",
+    "gssvm_rbf2",
     "linearsvchc",
     "logithc",
     "gslogit",
@@ -57,6 +59,11 @@ valid_models = [
     "xgbes",
     "gsxgb",
     "gsxgbes",
+    # instance-space MIL (01_train.py --mil MISVM ...)
+    "milMISVM",
+    "milmiSVM",
+    "milMISVMrbf",
+    "milmiSVMrbf",
 ]
 parser.add_argument(
     "--model",
@@ -108,6 +115,17 @@ parser.add_argument(
 )
 
 parser.add_argument(
+    "--since",
+    metavar="since",
+    type=str,
+    help="Only runs whose scores file was written on/after this date "
+    "(YYYY-MM-DD or 'YYYY-MM-DD HH:MM'), e.g. to leave out older runs of "
+    "a previous pipeline version. Default: all.",
+    required=False,
+    default=None,
+)
+
+parser.add_argument(
     "--display",
     action="store_true",
     help="Open and show interactive html",
@@ -129,6 +147,7 @@ IS_DISPLAY = args.display
 IS_SAVE = args.save
 models = args.model
 features = args.features
+since = pd.Timestamp(args.since) if args.since else None
 
 FAMILY_PREFIXES = ("IPC", "GRAPH", "GS", "DISTANCES")
 # Parts of family names replaced by a short form (e.g. GRAPHipcnoLowOrder ->
@@ -200,8 +219,27 @@ for model_file in sorted(models_path.glob(filename_pattern)):
         continue
     if dimred == "yes" and "_dimred-" not in str(model_file):
         continue
-    is_agg = "_agg-" in model_file.name
-    agg_label = "trial" if is_agg else "TR"
+    if since is not None and (
+        pd.Timestamp.fromtimestamp(model_file.stat().st_mtime) < since
+    ):
+        continue
+    # How the TRs of a trial were used, read from the file name so older
+    # runs work too: TR (every TR a sample), agg-mean / agg-var (one row per
+    # trial), mil-min / mil-max (embedded MIL), mil-MISVM... (instance MIL,
+    # model-milMISVM). Older runs have agg-trial (= mean).
+    agg_match = re.search(r"_agg-([^_]+)", model_file.name)
+    mil_match = re.search(r"_mil-([^_]+)", model_file.name)
+    inst_match = re.match(r"model-mil([^_]+)_", model_file.name)
+    if agg_match:
+        agg_label = f"agg-{agg_match.group(1)}"
+    elif mil_match:
+        agg_label = f"mil-{mil_match.group(1)}"
+    elif inst_match:
+        agg_label = f"mil-{inst_match.group(1)}"
+    else:
+        agg_label = "TR"
+    # Decision threshold tuned for balanced accuracy (--tune-threshold)
+    thr_label = " | thr-tuned" if "_thr-tuned" in model_file.name else ""
     # Older scores files have no "confounds" column, so read it from the name
     conf_match = re.search(r"_confounds-([^_]+)", model_file.name)
     conf_label = f"conf-{conf_match.group(1)}" if conf_match else "noconf"
@@ -222,7 +260,7 @@ for model_file in sorted(models_path.glob(filename_pattern)):
 
     model_label = (
         f"{df['model'].iloc[0]} | {feats} | "
-        f"{df['dimred'].iloc[0]} | {agg_label} | {conf_label}"
+        f"{df['dimred'].iloc[0]} | {agg_label} | {conf_label}{thr_label}"
     )
     scores[model_file.stem] = df.assign(model=model_label, model_id=i)
 
@@ -296,6 +334,8 @@ if models:
     filename += "_model-" + "-".join(models)
 if features:
     filename += "_feature-" + "-".join(features)
+if since is not None:
+    filename += "_since-" + since.strftime("%Y%m%d")
 
 if IS_SAVE:
     panel.save(out_path / f"{filename}.html")

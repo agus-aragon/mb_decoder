@@ -1,0 +1,111 @@
+####
+# INPUT:
+#   1. datadir: Path with fMRIPrep derivatives
+#   2. patterns: preprocessed BOLD, brain mask, confounds, boldref and GM
+#   3. uri: Path to store the dFC features
+#
+# DESCRIPTION:
+#   - Removal of the low order networks (juni_farm
+#     SlidingWindowFCRemoveNetworks): the mean signal of the SomMot and Vis
+#     networks is regressed out together with the fMRIPrep confounds (motion,
+#     WM/CSF, spikes; NO global signal regression), and the SomMot / Vis
+#     parcels are dropped (Schaefer100x7, no subcortex, as in IPCnoLowOrder)
+#   - Sliding window functional connectivity, windows ending at each TR:
+#       * dFC20_Schaefer: 20 s windows (13 TRs)
+#       * dFC15_Schaefer: 15 s windows (10 TRs), static FC -15 to 0 s at join
+#   - Storage of the features in HDF5 format
+#
+# OUTPUT:
+#   - BOLD_dFC20_Schaefer_fc and BOLD_dFC15_Schaefer_fc at the uri
+#     (02_join_dFC_events.py --marker noLowOrder -> dFC20noLowOrder.jay and
+#     dFC15staticnoLowOrder.jay)
+# Execute as: junifer run 01_compute_dFC_noLowOrder.yaml
+###
+
+workdir: /tmp
+with: juni_farm
+
+datagrabber:
+  kind: PatternDataGrabber
+  datadir: /data/project/mb_decoder/data/bids/mb_decoder
+  patterns:
+    BOLD:
+      pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_desc-preproc_bold.nii.gz"
+      space: "MNI152NLin2009cAsym"
+      mask:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_desc-brain_mask.nii.gz"
+        space: "MNI152NLin2009cAsym"
+      confounds:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_desc-confounds_timeseries.tsv"
+        format: "fmriprep"
+      reference:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_boldref.nii.gz"
+    VBM_GM:
+      pattern: "derivatives/fmriprep/{subject}/anat/{subject}_space-MNI152NLin2009cAsym_res-2_label-GM_probseg.nii.gz"
+      space: "MNI152NLin2009cAsym"
+  replacements:
+    - subject
+    - task
+  types:
+    - BOLD
+    - VBM_GM
+
+markers:
+  - name: dFC20_Schaefer
+    kind: SlidingWindowFCRemoveNetworks
+    parcellation:
+      - Schaefer100x7
+    networks_to_remove: [SomMot, Vis]   # regressed out and their parcels dropped
+    window_length: 20         # seconds
+    tr: 1.5
+    masks:
+      - compute_brain_mask:
+          threshold: 0.2
+          mask_type: gm
+          source: subject
+    confound_removal:
+      strategy:                 # NO global signal regression
+        motion: full
+        wm_csf: full
+      spike: 0.5
+      detrend: true
+      standardize: true
+      low_pass: 0.09
+      high_pass: 0.008
+  - name: dFC15_Schaefer
+    kind: SlidingWindowFCRemoveNetworks
+    parcellation:
+      - Schaefer100x7
+    networks_to_remove: [SomMot, Vis]   # regressed out and their parcels dropped
+    window_length: 15         # seconds
+    tr: 1.5
+    masks:
+      - compute_brain_mask:
+          threshold: 0.2
+          mask_type: gm
+          source: subject
+    confound_removal:
+      strategy:                 # NO global signal regression
+        motion: full
+        wm_csf: full
+      spike: 0.5
+      detrend: true
+      standardize: true
+      low_pass: 0.09
+      high_pass: 0.008
+
+storage:
+  kind: HDF5FeatureStorage
+  uri: /data/project/mb_decoder/data/bids/mb_decoder/derivatives/junifer/dFCnoLowOrder/dFCnoLowOrder.hdf5
+
+queue:
+  jobname: MBDecoder_dFCnoLowOrder
+  kind: GNUParallelLocal
+  env:
+    kind: conda
+    name: junifer_env
+    shell: zsh
+  pre_run: |
+    source /data/project/tools/juseless_tools/afni_24.3.06/afni.sh
+    source /data/project/tools/juseless_tools/ants_2.5.0/ants.sh
+    source /data/project/tools/juseless_tools/fsl_6.0.4-patched2/fsl.sh

@@ -1,0 +1,88 @@
+####
+# Same as 01_compute_IPC_GSR_noLowOrder.yaml but WITHOUT global signal
+# regression:
+#   - the mean signals of the SomMot and Vis networks are regressed out
+#     (with motion, WM/CSF and spikes) and their parcels are dropped
+#   - the whole-brain global signal is NOT regressed out (note: SomMot + Vis
+#     are ~1/3 of the cortical parcels, so regressing their mean also removes
+#     part of the global signal)
+#   - IPC (0.01-0.04 Hz, order 2) on the remaining Schaefer100x7 parcels
+#
+# OUTPUT: junifer/IPCnoLowOrdernoGSR/IPCnoLowOrdernoGSR.hdf5
+#   -> python 02_join_IPC_events.py --data <derivatives> --marker noLowOrdernoGSR
+#   -> features/IPCnoLowOrdernoGSR.jay (--feature IPCnoLowOrdernoGSR)
+# Execute as: junifer run 01_compute_IPC_noLowOrder.yaml
+###
+
+workdir: /tmp
+with: juni_farm
+
+datagrabber:
+  kind: PatternDataGrabber
+  datadir: /data/project/mb_decoder/data/bids/mb_decoder
+  patterns:
+    BOLD:
+      pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_desc-preproc_bold.nii.gz"
+      space: "MNI152NLin2009cAsym"
+      mask:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_desc-brain_mask.nii.gz"
+        space: "MNI152NLin2009cAsym"
+      confounds:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_desc-confounds_timeseries.tsv"
+        format: "fmriprep"
+      reference:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_boldref.nii.gz"
+    VBM_GM:
+      pattern: "derivatives/fmriprep/{subject}/anat/{subject}_space-MNI152NLin2009cAsym_res-2_label-GM_probseg.nii.gz"
+      space: "MNI152NLin2009cAsym"
+  replacements:
+    - subject
+    - task
+  types:
+    - BOLD
+    - VBM_GM
+
+markers:
+  - name: IPC_Schaefer
+    kind: InstantPhaseConnectivityRemoveNetworks 
+    parcellation:
+      - Schaefer100x7
+      # - TianxS1x3TxMNI6thgeneration
+    networks_to_remove: [SomMot, Vis] # Removing low order networks, and subcortical is excluded from parcelation 
+    highpass: 0.01              
+    lowpass: 0.04
+    order: 2
+    tr: 1.5                   
+    masks:                      
+      - compute_brain_mask:
+          threshold: 0.2
+          mask_type: gm
+          source: subject
+          
+    confound_removal:  
+      strategy:
+        motion: full
+        wm_csf: full
+      spike: 0.5
+      detrend: true
+      standardize: true
+      low_pass: 0.09
+      high_pass: 0.008
+
+    
+storage:
+  kind: HDF5FeatureStorage
+  uri: /data/project/mb_decoder/data/bids/mb_decoder/derivatives/junifer/IPCnoLowOrdernoGSR/IPCnoLowOrdernoGSR.hdf5 # TODO it is not collecting them
+
+
+queue:
+  jobname: MBDecoder_IPCnoLowOrdernoGSR
+  kind: GNUParallelLocal
+  env:
+    kind: conda
+    name: junifer_env
+    shell: zsh
+  pre_run: |
+    source /data/project/tools/juseless_tools/afni_24.3.06/afni.sh
+    source /data/project/tools/juseless_tools/ants_2.5.0/ants.sh
+    source /data/project/tools/juseless_tools/fsl_6.0.4-patched2/fsl.sh

@@ -1,0 +1,95 @@
+####
+# INPUT:
+#   1. datadir: Path with fMRIPrep derivatives
+#   2. patterns: preprocessed BOLD, brain mask, confounds, boldref and GM
+#   3. uri: Path to store the BOLD sphere time series
+#
+# DESCRIPTION:
+#   - Confound removal using fMRIPrep confounds (same as
+#     01_compute_BOLD_parcels.yaml)
+#   - Mean BOLD signal per TR in the 42 spheres of Demertzi et al. (2019,
+#     Sci. Adv., Table S2): radius 5 mm (10 mm diameter), coordinates
+#     registered in demertzi2019_spheres.py
+#   - Storage in HDF5 format
+#
+# OUTPUT:
+#   - BOLD_Demertzi2019 time series (n_TRs x 42 spheres) at the uri
+# Execute as (from this folder): junifer run 01_compute_BOLD_spheres.yaml
+###
+
+workdir: /tmp
+with:
+  - juni_farm
+  - demertzi2019_spheres.py
+
+datagrabber:
+  kind: PatternDataGrabber
+  datadir: /data/project/mb_decoder/data/bids/mb_decoder
+  patterns:
+    BOLD:
+      pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_desc-preproc_bold.nii.gz"
+      space: "MNI152NLin2009cAsym"
+      mask:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_desc-brain_mask.nii.gz"
+        space: "MNI152NLin2009cAsym"
+      confounds:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_desc-confounds_timeseries.tsv"
+        format: "fmriprep"
+      reference:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_boldref.nii.gz"
+    VBM_GM:
+      pattern: "derivatives/fmriprep/{subject}/anat/{subject}_space-MNI152NLin2009cAsym_res-2_label-GM_probseg.nii.gz"
+      space: "MNI152NLin2009cAsym"
+  replacements:
+    - subject
+    - task
+  types:
+    - BOLD
+    - VBM_GM
+
+preprocess:
+  - kind: fMRIPrepConfoundRemover
+    detrend: true
+    standardize: true
+    strategy:
+        motion: full
+        wm_csf: full
+    spike: 0.5
+    low_pass: 0.09
+    high_pass: 0.008
+    t_r: 1.5
+    masks:
+      - compute_brain_mask:
+          threshold: 0.2
+          mask_type: gm
+          source: subject
+
+markers:
+  - name: BOLD_Demertzi2019
+    kind: SphereAggregation
+    coords: Demertzi2019
+    radius: 5                   # mm (10 mm diameter spheres, Table S2)
+    allow_overlap: true         # SMA L/R and left STG/PCG spheres overlap
+    method: mean
+    on: BOLD
+    masks:
+      - compute_brain_mask:
+          threshold: 0.2
+          mask_type: gm
+          source: subject
+
+storage:
+  kind: HDF5FeatureStorage
+  uri: /data/project/mb_decoder/data/bids/mb_decoder/derivatives/junifer/BOLDspheres/BOLD_spheres.hdf5
+
+queue:
+  jobname: MBDecoder_BOLDspheres
+  kind: GNUParallelLocal
+  env:
+    kind: conda
+    name: junifer_env
+    shell: zsh
+  pre_run: |
+    source /data/project/tools/juseless_tools/afni_24.3.06/afni.sh
+    source /data/project/tools/juseless_tools/ants_2.5.0/ants.sh
+    source /data/project/tools/juseless_tools/fsl_6.0.4-patched2/fsl.sh

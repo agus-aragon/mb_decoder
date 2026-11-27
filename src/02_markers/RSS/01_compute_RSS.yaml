@@ -1,0 +1,94 @@
+####
+# INPUT:
+#   1. datadir: Path with fMRIPrep derivatives
+#   2. patterns: preprocessed BOLD, brain mask, confounds, boldref and GM
+#   3. uri: Path to store the RSS time series
+#
+# DESCRIPTION:
+#   - Confound removal using fMRIPrep confounds (same as
+#     BOLD/01_compute_BOLD_parcels.yaml)
+#   - Mean BOLD per parcel (Schaefer100x7 + Tian S1), z-scored over the run
+#   - Edge time series: product of the z-scored signals of every pair of
+#     parcels at each TR (co-fluctuation of each connection)
+#   - RSS: root sum of squares over all edges at each TR, i.e. one value per
+#     TR measuring how strongly the whole brain co-fluctuates at that moment
+#     (Zamani Esfahlani et al., 2020, PNAS, doi:10.1073/pnas.2005531117)
+#   - Storage in HDF5 format
+#
+# OUTPUT:
+#   - RSS time series (n_TRs x 1) at the uri
+# Execute as: junifer run 01_compute_RSS.yaml
+###
+
+workdir: /tmp
+with: juni_farm
+
+datagrabber:
+  kind: PatternDataGrabber
+  datadir: /data/project/mb_decoder/data/bids/mb_decoder
+  patterns:
+    BOLD:
+      pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_desc-preproc_bold.nii.gz"
+      space: "MNI152NLin2009cAsym"
+      mask:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_desc-brain_mask.nii.gz"
+        space: "MNI152NLin2009cAsym"
+      confounds:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_desc-confounds_timeseries.tsv"
+        format: "fmriprep"
+      reference:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_boldref.nii.gz"
+    VBM_GM:
+      pattern: "derivatives/fmriprep/{subject}/anat/{subject}_space-MNI152NLin2009cAsym_res-2_label-GM_probseg.nii.gz"
+      space: "MNI152NLin2009cAsym"
+  replacements:
+    - subject
+    - task
+  types:
+    - BOLD
+    - VBM_GM
+
+preprocess:
+  - kind: fMRIPrepConfoundRemover
+    detrend: true
+    standardize: true
+    strategy:
+        motion: full
+        wm_csf: full
+    spike: 0.5
+    low_pass: 0.09
+    high_pass: 0.008
+    t_r: 1.5
+    masks:
+      - compute_brain_mask:
+          threshold: 0.2
+          mask_type: gm
+          source: subject
+
+markers:
+  - name: RSS_Schaefer
+    kind: RSSETSMarker
+    parcellation:
+      - Schaefer100x7
+      - TianxS1x3TxMNI6thgeneration
+    masks:
+      - compute_brain_mask:
+          threshold: 0.2
+          mask_type: gm
+          source: subject
+
+storage:
+  kind: HDF5FeatureStorage
+  uri: /data/project/mb_decoder/data/bids/mb_decoder/derivatives/junifer/RSS/RSS_all.hdf5
+
+queue:
+  jobname: MBDecoder_RSS
+  kind: GNUParallelLocal
+  env:
+    kind: conda
+    name: junifer_env
+    shell: zsh
+  pre_run: |
+    source /data/project/tools/juseless_tools/afni_24.3.06/afni.sh
+    source /data/project/tools/juseless_tools/ants_2.5.0/ants.sh
+    source /data/project/tools/juseless_tools/fsl_6.0.4-patched2/fsl.sh

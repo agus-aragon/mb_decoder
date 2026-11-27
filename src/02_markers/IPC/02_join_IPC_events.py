@@ -50,7 +50,7 @@ parser.add_argument(
 #     required=True,
 # )
 
-valid_markers = ['gsr', 'noHighOrder', 'noLowOrder', 'noLowOrdernoAttLimb', None]
+valid_markers = ['gsr', 'noHighOrder', 'noLowOrder', 'noLowOrdernoGSR', 'noLowOrdernoAttLimb', None]
 parser.add_argument(
     "--marker",
     metavar="marker",
