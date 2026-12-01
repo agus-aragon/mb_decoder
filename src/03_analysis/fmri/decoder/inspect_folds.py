@@ -8,6 +8,7 @@ from scipy.stats import false_discovery_control, spearmanr
 from scipy.stats import t as stats_t
 from sklearn.metrics import (
     roc_auc_score,
+    average_precision_score,
     balanced_accuracy_score,
     accuracy_score,
     recall_score,
@@ -348,8 +349,9 @@ scores.groupby(["metric", "level"])["score"].describe()
 
 # %%
 # 6) Per subject: metrics on that subject's trials, one value per repeat,
-# then mean and std over repeats. AUC needs both classes in the subject
-# (NaN otherwise). With few Blank trials per subject these are noisy: look at
+# then mean and std over repeats. AUC and AP (average precision) need both
+# classes in the subject (NaN otherwise). Chance level of AP is the fraction
+# of positive trials (n_pos / n_trials), not 0.5. With few Blank trials per subject these are noisy: look at
 # n_pos next to them.
 def subject_metrics(t_summary):
     y_true = t_summary["target"]
@@ -357,6 +359,10 @@ def subject_metrics(t_summary):
     return pd.Series(
         {
             "auc": roc_auc_score(y_true, t_summary["score"]) if both else np.nan,
+            "ap": (
+                average_precision_score(y_true, t_summary["score"])
+                if both else np.nan
+            ),
             "balanced_accuracy": (
                 balanced_accuracy_score(y_true, t_summary["predict"])
                 if both else np.nan
@@ -377,6 +383,8 @@ subj_metrics = (
     .agg(
         auc=("auc", "mean"),
         auc_std=("auc", "std"),
+        ap=("ap", "mean"),
+        ap_std=("ap", "std"),
         balanced_accuracy=("balanced_accuracy", "mean"),
         recall=("recall", "mean"),
         n_trials=("n_trials", "first"),
@@ -433,22 +441,23 @@ plt.tight_layout()
 plt.show()
 
 # %%
-# 8) Per subject: AUC vs number of positive (e.g. Blank) trials. Subjects
-# without both classes (AUC NaN) are left out. Line = linear fit with its
-# 95 % CI; rho = Spearman correlation.
-auc_npos = subj_metrics[["auc", "n_pos"]].dropna()
-rho, p = spearmanr(auc_npos["auc"], auc_npos["n_pos"])
+# 8) Per subject: AP vs number of positive (e.g. Blank) trials. Subjects
+# without both classes (AP NaN) are left out. Line = linear fit with its
+# 95 % CI; rho = Spearman correlation. Note: the chance level of AP grows
+# with n_pos / n_trials, so part of this correlation is expected by
+# construction.
+ap_npos = subj_metrics[["ap", "n_pos"]].dropna()
+rho, p = spearmanr(ap_npos["ap"], ap_npos["n_pos"])
 
 fig, ax = plt.subplots(figsize=(5, 4))
 sns.regplot(
-    data=auc_npos, x="auc", y="n_pos", ax=ax,
+    data=ap_npos, x="ap", y="n_pos", ax=ax,
     scatter_kws=dict(s=25, alpha=0.7), line_kws=dict(color="darkblue"),
 )
-ax.axvline(0.5, color="gray", ls="--", lw=1)
-ax.set_xlabel("AUC per subject")
+ax.set_xlabel("AP per subject")
 ax.set_ylabel(f"N {pos_class} per")
 ax.set_title(
-    f"Spearman rho = {rho:.2f}, p = {p:.3f} (n = {len(auc_npos)} subjects)",
+    f"Spearman rho = {rho:.2f}, p = {p:.3f} (n = {len(ap_npos)} subjects)",
     fontsize=10,
 )
 fig.suptitle(model_title, fontsize=9)
@@ -456,8 +465,8 @@ plt.tight_layout()
 plt.show()
 
 # %%
-# 9) Per subject: AUC vs participant variables (participants.tsv). One panel
-# per variable, AUC on x: line = linear fit with its 95 % CI, rho = Spearman
+# 9) Per subject: AP vs participant variables (participants.tsv). One panel
+# per variable, AP on x: line = linear fit with its 95 % CI, rho = Spearman
 # correlation. p_fdr: Benjamini-Hochberg over all variables of all groups.
 PARTICIPANTS = Path(
     "/data/project/mb_decoder/data/bids/mb_decoder/participants.tsv"
@@ -492,13 +501,13 @@ participants.loc[
     participants["hours_sleep_night_before"] > 24, "hours_sleep_night_before"
 ] = np.nan
 
-auc_participants = subj_metrics[["auc"]].join(participants[all_vars])
+ap_participants = subj_metrics[["ap"]].join(participants[all_vars])
 
-# Spearman correlation of each variable with the AUC
+# Spearman correlation of each variable with the AP
 corr_rows = []
 for var in all_vars:
-    t_df = auc_participants[["auc", var]].dropna()
-    rho, p = spearmanr(t_df["auc"], t_df[var])
+    t_df = ap_participants[["ap", var]].dropna()
+    rho, p = spearmanr(t_df["ap"], t_df[var])
     corr_rows.append({"variable": var, "rho": rho, "p": p, "n": len(t_df)})
 corr_participants = pd.DataFrame(corr_rows).set_index("variable")
 corr_participants["p_fdr"] = false_discovery_control(corr_participants["p"])
@@ -512,17 +521,16 @@ for group, t_vars in PARTICIPANT_VARS.items():
     )
     for ax, var in zip(axes.flat, t_vars):
         sns.regplot(
-            data=auc_participants, x="auc", y=var, ax=ax,
+            data=ap_participants, x="ap", y=var, ax=ax,
             scatter_kws=dict(s=25, alpha=0.7), line_kws=dict(color="darkblue"),
         )
-        ax.axvline(0.5, color="gray", ls="--", lw=1)
         c = corr_participants.loc[var]
         ax.set_title(
             f"rho = {c['rho']:.2f}, p = {c['p']:.3f}, p_fdr = {c['p_fdr']:.3f}"
             f" (n = {int(c['n'])})",
             fontsize=9,
         )
-        ax.set_xlabel("AUC per subject")
+        ax.set_xlabel("AP per subject")
         ax.set_ylabel(var.replace("MCQ30_subscale_", "MCQ30: "), fontsize=9)
         ax.xaxis.set_tick_params(labelbottom=True)
     for ax in axes.flat[len(t_vars):]:
@@ -568,22 +576,22 @@ plt.tight_layout()
 plt.show()
 
 # %%
-# 11) Interplay of AUC, N Blank reports, confidence in the Blank reports and
+# 11) Interplay of AP, N Blank reports, confidence in the Blank reports and
 # cognitive self-consciousness (MCQ-30), subjects of the model only.
 # a) Spearman correlation of every pair (heatmap: rho, p below)
 # b) Every pair as a scatter plot with a linear fit
-# c) Partial Spearman of each variable with the AUC, controlling for the
+# c) Partial Spearman of each variable with the AP, controlling for the
 #    other two: Pearson correlation of the residuals of the ranks after
 #    regressing out the ranks of the other variables (p from a t test with
 #    n - 2 - n_controls degrees of freedom).
 INTERPLAY_VARS = {
-    "auc": "AUC",
+    "ap": "AP",
     "n_blank": "N Blank",
     "confidence_blank": "Confidence Blank",
     "MCQ30_subscale_cognitive_selfconsciousness": "Cognitive self-consc.",
 }
 interplay = (
-    subj_metrics[["auc"]]
+    subj_metrics[["ap"]]
     .join(n_blank["n_blank"])
     .join(participants[["confidence_blank",
                         "MCQ30_subscale_cognitive_selfconsciousness"]])
@@ -618,7 +626,7 @@ grid.figure.suptitle(model_title, fontsize=9, y=1.02)
 plt.show()
 
 
-# c) Partial Spearman with the AUC
+# c) Partial Spearman with the AP
 def partial_spearman(data, x, y, controls):
     ranks = data[[x, y] + controls].rank()
     design = np.column_stack([np.ones(len(ranks)), ranks[controls]])
@@ -635,8 +643,8 @@ def partial_spearman(data, x, y, controls):
 partial_rows = []
 for var in labels[1:]:
     controls = [v for v in labels[1:] if v != var]
-    r_simple, p_simple = spearmanr(interplay[var], interplay["AUC"])
-    r_partial, p_partial = partial_spearman(interplay, var, "AUC", controls)
+    r_simple, p_simple = spearmanr(interplay[var], interplay["AP"])
+    r_partial, p_partial = partial_spearman(interplay, var, "AP", controls)
     partial_rows.append({
         "variable": var, "rho": r_simple, "p": p_simple,
         "partial_rho": r_partial, "partial_p": p_partial,

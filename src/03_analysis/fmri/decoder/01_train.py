@@ -53,7 +53,7 @@ parser = ArgumentParser(description="Run the predictive models.")
 valid_targets = [
     "BlankvsMS",
     "BlankvsSleep",
-    "ALLvsMS",
+    "BlankvsALL",
     "ALLvsSleep",
     "BlankvsThought",
     "BlankvsSensation",
@@ -392,6 +392,17 @@ parser.add_argument(
     "Default: off (the model's own threshold, with class_weight='balanced').",
 )
 
+parser.add_argument(
+    "--full_recording",
+    "--full-recording",
+    action="store_true",
+    help="Only with --cv loso. After the CV, each fold's model also predicts "
+    "every TR of its left-out subject (all trials, all seconds to probe, also "
+    "the trials whose label is not in --target), saved in "
+    "*_fullrecording_predictions.csv. The scores are not changed: they are "
+    "still computed only on the TRs inside --window with a --target label.",
+)
+
 args = parser.parse_args()
 
 N_REPEATS = 5
@@ -413,6 +424,7 @@ IS_DEBUG_TEST = args.debug
 aggregate = args.aggregate
 confounds = args.confounds
 TUNE_THRESHOLD = args.tune_threshold
+FULL_RECORDING = args.full_recording
 
 # %%
 ################################################
@@ -513,6 +525,35 @@ if confounds == "subject" and cv == "loso":
         "is not in the training fold."
     )
 
+logger.info(f"Full recording predictions: {FULL_RECORDING}")
+# --full_recording predicts every TR of the left-out subject with the model
+# of its fold. It needs one row per TR (no trial-level rows or bags), and the
+# left-out subject must not be in the training fold (only loso).
+if FULL_RECORDING:
+    if cv != "loso":
+        raise_error(
+            "--full_recording only works with --cv loso: with kfold / "
+            "nosplit the other TRs of the subject are in the training fold."
+        )
+    if aggregate is not None:
+        raise_error(
+            "--full_recording cannot be used with --aggregate: there is one "
+            "row per trial, not per TR."
+        )
+    # MISVM / miSVM are fitted on bags but score instances, so every TR can
+    # be predicted on its own (see the full recording predictions below)
+    if mil in MIL_EMBEDDED_METHODS:
+        raise_error(
+            "--full_recording cannot be used with --mil min/max: they give "
+            "one row per trial, not per TR."
+        )
+    static_features = [f for f in features_args if f.startswith("dFC15static")]
+    if static_features:
+        raise_error(
+            f"--full_recording cannot be used with {static_features}: they "
+            "have one TR per trial, not the full recording."
+        )
+
 if IS_DEBUG_TEST:
     logger.warning(
         "Running in --debug mode: data is subsampled and outputs are "
@@ -604,6 +645,9 @@ if IS_DEBUG_TEST:
 logger.info(
     f"Filtering data based on window: {window_start} to {window_end} seconds"
 )
+# All TRs of the kept subjects, before the window and label filters (for
+# --full_recording). The filters below make new frames, so no copy is needed.
+df_full = df if FULL_RECORDING else None
 window_mask = (df["seconds_to_probe"] >= window_start) & (
     df["seconds_to_probe"] <= window_end
 )
@@ -627,7 +671,9 @@ for t_target in target_classes:
     elif t_target == "MS":
         target_labels.append("Sensation")
         target_labels.append("Thought")
-    elif t_target == "NoBlank":
+    elif t_target in ["NoBlank", "ALL"]:
+        # ALL = every other report (e.g. BlankvsALL: Blank vs Sensation +
+        # Thought + Sleep)
         target_labels.append("Sensation")
         target_labels.append("Thought")
         target_labels.append("Sleep")
@@ -811,7 +857,7 @@ NETWORK_NAMES = [
 pooled_types = []  # types reduced to one value by netmean / netvar
 if dimred in NETWORK_DIMRED:
     net_regex = "|".join(NETWORK_NAMES)
-    split_X_types = {}
+    splix_full_types = {}
     for t_type, t_patterns in X_types.items():
         t_cols = [
             c for c in df.columns
@@ -831,14 +877,14 @@ if dimred in NETWORK_DIMRED:
             if group is None:
                 # columns without a network name: the family type itself
                 new_type = t_type
-                split_X_types[new_type] = (
+                splix_full_types[new_type] = (
                     t_patterns
                     if len(groups) == 1
                     else [re.escape(c) for c in cols]
                 )
             else:
                 new_type = f"{t_type}_{group}"
-                split_X_types[new_type] = [
+                splix_full_types[new_type] = [
                     rf"{re.escape(t_type)}_{group}_.*"
                 ]
             if len(cols) > 1:
@@ -847,7 +893,7 @@ if dimred in NETWORK_DIMRED:
                 f"Network type {new_type}: {len(cols)} columns"
                 + (" -> 1" if len(cols) > 1 else " (kept as is)")
             )
-    X_types = split_X_types
+    X_types = splix_full_types
 
 # Feature types only (before adding the bag / confound columns)
 feature_types = list(X_types.keys())
@@ -1772,15 +1818,16 @@ scores.to_csv(out_path / f"{filename_suffix}_scores.csv", sep=";")
 joblib.dump(model, out_path / f"{filename_suffix}_model.joblib")
 
 logger.info("Predicting fold probabilities")
+# Collect every available output per sample: predicted label, class
+# probabilities and decision scores. Columns are prefixed by kind
+# (e.g. "predict_repeat0_p0", "proba_repeat0_p1", "decision_repeat0_p0").
+fold_outputs = {
+    "predict": "predict",
+    "proba": "predict_proba",
+    "decision": "decision_function",
+}
+fold_predictions = None
 try:
-    # Collect every available output per sample: predicted label, class
-    # probabilities and decision scores. Columns are prefixed by kind
-    # (e.g. "predict_repeat0_p0", "proba_repeat0_p1", "decision_repeat0_p0").
-    fold_outputs = {
-        "predict": "predict",
-        "proba": "predict_proba",
-        "decision": "decision_function",
-    }
     fold_predictions = []
     for prefix, func in fold_outputs.items():
         if not hasattr(inspector.folds, func):
@@ -1831,6 +1878,113 @@ try:
     )
 except Exception as e:
     logger.error(e)
+
+################################################
+# Full recording predictions (optional)
+################################################
+# Each LOSO fold's model predicts every TR of its left-out subject (never in
+# its training fold). The folds are recomputed with the same seeded splitter
+# and binarized y as julearn, so fold i is scores["estimator"][i].
+# Columns (as in fold_predictions): predict_p0 = predicted label (1 = the
+# positive class), proba_p1 = probability of the positive class (only models
+# with predict_proba), decision_p0 = decision score (positive = positive
+# class). in_analysis = the TR was in --window with a --target label, i.e. it
+# was used for the scores. TRs with missing features get NaN predictions.
+if FULL_RECORDING:
+    logger.info("Predicting the full recording of each left-out subject")
+    in_analysis_index = df.set_index(["subject", "timepoint"]).index
+    full_predictions = []
+    for i_fold, (_, test_idx) in enumerate(
+        cv_splitter.split(df, y_bin, groups=df[groups_col])
+    ):
+        estimator = scores["estimator"][i_fold]
+        test_subjects = df.iloc[test_idx]["subject"].unique()
+        t_full = df_full[
+            df_full.index.get_level_values("subject").isin(test_subjects)
+        ]
+        # Instance-space MIL (MISVM / miSVM): the model returns the bag score
+        # (max over its TRs) for every TR of a bag. Each TR is its own bag
+        # here, so it gets its own instance score (the bags are only needed
+        # to fit). In the analysis TRs these differ from fold_predictions,
+        # which have the score of the whole trial.
+        if mil in MIL_INSTANCE_METHODS:
+            t_full = t_full.assign(mil_bag=np.arange(len(t_full)))
+        # same columns, in the same order, as the model was fitted on
+        x_full = t_full[list(estimator.feature_names_in_)]
+        is_complete = x_full.notna().all(axis=1).values
+        if not is_complete.all():
+            logger.info(
+                f"Fold {i_fold}: {(~is_complete).sum()} TRs with missing "
+                "features get NaN predictions"
+            )
+        t_out = t_full[
+            [c for c in TASK_COLS if c in t_full.columns]
+        ].copy()
+        t_out["fold"] = i_fold
+        t_out["in_analysis"] = t_full.index.isin(in_analysis_index)
+        if TUNE_THRESHOLD:
+            t_out["best_threshold"] = scores["best_threshold"][i_fold]
+        for prefix, func in fold_outputs.items():
+            if not hasattr(estimator, func):
+                continue
+            try:
+                t_values = getattr(estimator, func)(x_full[is_complete])
+            except AttributeError:
+                # OptunaSearchCV (julearn 0.3.6) always has decision_function
+                # / predict_proba, even when its model doesn't (e.g. xgb)
+                continue
+            t_values = np.asarray(t_values)
+            if t_values.ndim == 1:
+                t_values = t_values[:, None]
+            for i_col in range(t_values.shape[1]):
+                col = np.full(len(t_out), np.nan)
+                col[is_complete] = t_values[:, i_col]
+                t_out[f"{prefix}_p{i_col}"] = col
+        full_predictions.append(t_out)
+    full_predictions = pd.concat(full_predictions).reset_index()
+    pred_cols = [
+        c
+        for c in full_predictions.columns
+        if re.fullmatch(r"(predict|proba|decision)_p\d+", c)
+    ]
+    logger.info(
+        f"Full recording predictions: {len(full_predictions)} TRs "
+        f"({full_predictions['in_analysis'].sum()} in the analysis) | "
+        f"columns: {pred_cols}"
+    )
+
+    # The TRs in the analysis must get the same predictions as in
+    # fold_predictions (same model, same rows). Not for instance-space MIL:
+    # full recording = TR score, fold_predictions = trial (bag) score.
+    if (
+        isinstance(fold_predictions, pd.DataFrame)
+        and mil not in MIL_INSTANCE_METHODS
+    ):
+        # with loso, groups_col is "subject", so fold_predictions has the
+        # subject column twice
+        check = full_predictions.merge(
+            fold_predictions.loc[:, ~fold_predictions.columns.duplicated()],
+            on=["subject", "timepoint"],
+            how="inner",
+        )
+        for col in pred_cols:
+            prefix, p_col = col.split("_")
+            fold_col = f"{prefix}_repeat0_{p_col}"
+            if fold_col in check.columns and not np.allclose(
+                check[col], check[fold_col], equal_nan=True
+            ):
+                logger.warning(
+                    f"Full recording {col} differs from fold_predictions "
+                    f"{fold_col} on the TRs in the analysis"
+                )
+        logger.info(
+            f"Checked {len(check)} TRs in the analysis against "
+            "fold_predictions"
+        )
+
+    full_predictions.to_csv(
+        out_path / f"{filename_suffix}_fullrecording_predictions.csv", sep=";"
+    )
 
 elapsed_time = time.time() - start_time
 logger.info(
