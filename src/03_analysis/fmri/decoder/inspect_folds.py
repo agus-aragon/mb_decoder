@@ -15,13 +15,13 @@ from sklearn.metrics import (
 )
 
 TR = 1.5
-target = 'BlankvsMS'
+target = 'BlankvsSleep'
 cv = 'loso'  # 'kfold' or 'loso' 
 # dimred = args.dimred (eventually)
 window_start = -10
 window_end = 0
-model = 'gsridge'
-features = 'IPCnoLowOrdernoGSR'  # 'IPCnoLowOrder' / 'GRAPHipc_EFFICIENCYWEIP02_GRAPHipc_COMMUNITYLOUVAIN_GRAPHipc_DENSITYUNDSIGN_GSbrain_DISTANCES_distance' / 'DISTANCES_distance'
+model = 'ensemble'
+features = 'IPCnoLowOrdernoGSR_DISTANCESLOSO_GSbrain'  # 'IPCnoLowOrder' / 'GRAPHipc_EFFICIENCYWEIP02_GRAPHipc_COMMUNITYLOUVAIN_GRAPHipc_DENSITYUNDSIGN_GSbrain_DISTANCES_distance' / 'DISTANCES_distance'
 confounds = None  # 'subject' for the --confounds subject models
 aggregate = None # 'mean' / 'var' for the --aggregate models
 # --mil of 01_train.py, None (or NaN) for no MIL:

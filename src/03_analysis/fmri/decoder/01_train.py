@@ -3,6 +3,7 @@ import re
 import logging
 import sys
 import time
+import zlib
 from argparse import ArgumentParser
 from contextlib import nullcontext
 from pathlib import Path
@@ -155,6 +156,11 @@ valid_features = [  # TODO
     "IPCnoLowOrdernoAttLimb_CONT",
     "IPCnoLowOrdernoAttLimb_INTERNETWORK",
     "IPCnoLowOrdernoAttLimb_ONLYCORTICALNETWORKS",
+    "IPCnoLowOrdernoAttLimbnoGSR",
+    "IPCnoLowOrdernoAttLimbnoGSR_DEFAULT",
+    "IPCnoLowOrdernoAttLimbnoGSR_CONT",
+    "IPCnoLowOrdernoAttLimbnoGSR_INTERNETWORK",
+    "IPCnoLowOrdernoAttLimbnoGSR_ONLYCORTICALNETWORKS",
     "IPCnoLowOrder",
     "IPCnoLowOrder_DEFAULT",
     "IPCnoLowOrder_CONT",
@@ -428,6 +434,20 @@ parser.add_argument(
 )
 
 parser.add_argument(
+    "--permute",
+    type=int,
+    default=None,
+    metavar="SEED",
+    help="Permutation test (null model): shuffle the labels between the "
+    "trials of each subject (all TRs of a trial keep one label, every subject "
+    "keeps its number of trials per label) with this seed, after the window "
+    "and --target filters. The same seed gives the same shuffle for any "
+    "--feature, so the base models of an ensemble share it. Outputs get "
+    "_perm-SEED; no final model is fitted or saved. Not with --full_recording "
+    "or --cv nosplit.",
+)
+
+parser.add_argument(
     "--n_jobs",
     "--n-jobs",
     type=int,
@@ -460,6 +480,7 @@ aggregate = args.aggregate
 confounds = args.confounds
 TUNE_THRESHOLD = args.tune_threshold
 FULL_RECORDING = args.full_recording
+PERMUTE = args.permute
 
 # %%
 ################################################
@@ -477,6 +498,7 @@ confounds_suffix = f"_confounds-{confounds}" if confounds else ""
 # (model-milMISVM), so only the embedded min / max get a suffix
 mil_suffix = f"_mil-{mil}" if mil in ["min", "max"] else ""
 threshold_suffix = "_thr-tuned" if TUNE_THRESHOLD else ""
+perm_suffix = f"_perm-{PERMUTE}" if PERMUTE is not None else ""
 
 # min/max: trials collapsed to one row before the pipeline (embedded space)
 # MI-SVM / mi-SVM: replace the --model classifier (instance space)
@@ -496,6 +518,7 @@ filename_suffix = (
     f"{confounds_suffix}"
     f"{mil_suffix}"
     f"{threshold_suffix}"
+    f"{perm_suffix}"
 )
 
 out_path = out_path / filename_path
@@ -588,6 +611,12 @@ if FULL_RECORDING:
             f"--full_recording cannot be used with {static_features}: they "
             "have one TR per trial, not the full recording."
         )
+
+if PERMUTE is not None and (FULL_RECORDING or cv == "nosplit"):
+    raise_error(
+        "--permute needs --cv loso or kfold (a null of the test scores) and "
+        "cannot be used with --full_recording."
+    )
 
 if IS_DEBUG_TEST:
     logger.warning(
@@ -743,6 +772,27 @@ for t_target in target_classes:
 logger.info(f"Target labels: {target_labels}")
 # Filter the dataframe to only include the target labels
 df = df[df["response_prompt"].isin(target_labels)]
+
+# --permute: shuffle the labels between the trials of each subject. Trials
+# sorted by n_trial and a generator seeded by (seed, subject), so the same
+# trials get the same shuffle whatever the features (fold copies of a TR
+# too, they share subject and n_trial).
+if PERMUTE is not None:
+    trials = (df.reset_index().groupby(["subject", "n_trial"])["response_prompt"]
+              .first().sort_index())
+    shuffled = []
+    for subject, t in trials.groupby(level="subject"):
+        rng = np.random.default_rng([PERMUTE, zlib.crc32(subject.encode())])
+        shuffled.append(pd.Series(rng.permutation(t.to_numpy()), index=t.index))
+    shuffled = pd.concat(shuffled)
+    keys = pd.MultiIndex.from_arrays(
+        [df.index.get_level_values("subject"), df["n_trial"]])
+    df["response_prompt"] = shuffled.reindex(keys).to_numpy()
+    logger.info(
+        f"PERMUTATION seed {PERMUTE}: labels shuffled between the trials of "
+        f"each subject ({len(trials)} trials, "
+        f"{(shuffled != trials).mean():.0%} changed label)"
+    )
 
 # Log info
 counts = df.groupby(["subject", "n_trial"]).size()
@@ -1847,7 +1897,8 @@ with (
         return_train_score=True,
         # fold-specific features: no final model (it would be fitted on all
         # fold copies of every TR together)
-        return_estimator="cv" if FOLD_FEATURES else "all",
+        # (--permute: no final model either, only the fold scores matter)
+        return_estimator="cv" if FOLD_FEATURES or PERMUTE is not None else "all",
         return_inspector=True,
         search_params=search_params,
         n_jobs=cv_n_jobs,
@@ -1856,7 +1907,7 @@ with (
 ################################################
 # Export Model
 ################################################
-if FOLD_FEATURES:
+if FOLD_FEATURES or PERMUTE is not None:
     scores, inspector = out
     model = None
 else:

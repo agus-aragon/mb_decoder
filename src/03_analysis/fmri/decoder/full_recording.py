@@ -9,12 +9,12 @@ from scipy.stats import wilcoxon
 from scipy.stats import t as stats_t
 
 TR = 1.5
-target = 'BlankvsALL'
+target = 'BlankvsMS'
 cv = 'loso'
 window_start = -10
 window_end = 0
-model = 'logithc'
-features = 'IPCnoLowOrdernoGSR'
+model = 'logithc' #'logithc'
+features = 'DISTANCESLOSO_GSbrain' #'IPCnoLowOrdernoGSR' # 'IPCnoLowOrder_GSbrain_DISTANCESLOSO_BOLD'
 # Plot options of the full-recording timeline (section 1)
 # show_arousal: draw the arousal rating (0-100 scaled to 0-1) as a red step
 #   line over the session
