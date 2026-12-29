@@ -1,6 +1,10 @@
 #!/bin/bash
 # Usage: bash 4_pick_bad_epochs.sh DB_PATH [--subject sub-001 sub-003 ...]
-# Without --subject, all subjects are processed.
+# Without --subject, all subjects are processed (already cleaned ones are
+# skipped). With --subject, the given subjects are always reopened (--redo),
+# with their previous bad epochs already marked: only add the new ones.
+# After changing the epochs of a subject, refit its ICA:
+#   python 5_run_ica.py --redo sub-XXX:TASK   (then steps 6, 7 and 8)
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 EEG_CLEANER_PATH=$SCRIPT_DIR/../external/eeg_cleaner
@@ -26,6 +30,6 @@ else
         [[ $sub == sub-* ]] || sub="sub-${sub}"
         echo "Processing ${sub}"
         python "${EEG_CLEANER_PATH}/scripts/2_clean_epochs.py" --path "${DERIV_PATH}" --pca 10 \
-            --pattern "${sub}/**/eeg/**/*eeg_epo.fif"
+            --pattern "${sub}/**/eeg/**/*eeg_epo.fif" --redo
     done
 fi

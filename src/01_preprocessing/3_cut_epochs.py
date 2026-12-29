@@ -7,16 +7,27 @@ if str(external_path) not in sys.path:
     sys.path.append(str(external_path))
 import cleaner
 import re
+import argparse
 import mne
 import numpy as np
 import pandas as pd
 from common import _bp_filter
 
+# --autoreject: epochs for the autoreject pipeline (eeg_autoreject/). The
+# same cutting, but without the manual bad channels (step 2 not needed), saved
+# in derivatives/eeg_autoreject with desc-fmriCleanAR instead of
+# desc-fmriClean (so the ICA selections of both pipelines never mix).
+parser = argparse.ArgumentParser()
+parser.add_argument("--autoreject", action="store_true")
+parser.add_argument("--db-path", default="/data/project/mb_decoder/data/bids/mb_decoder")
+args, _ = parser.parse_known_args()
+
 
 # %%
 
-db_path = Path("/data/project/mb_decoder/data/bids/mb_decoder")
+db_path = Path(args.db_path)
 deriv_path = db_path / "derivatives" / "eeg_cleaner"
+ar_deriv_path = db_path / "derivatives" / "eeg_autoreject"
 
 volumes_to_drop_start = 10
 epoch_length = 2  # cut into two seconds epochs
@@ -30,7 +41,8 @@ for raw_file in deriv_path.glob("**/*_eeg.fif"):
 
     print(f"Processing {subject} {task}")
     raw = mne.io.read_raw_fif(raw_file, preload=True)
-    cleaner.reject(raw_file, raw, required=True)
+    if not args.autoreject:
+        cleaner.reject(raw_file, raw, required=True)
 
     # Filter the data
     _bp_filter(raw, params=filter_params, n_jobs=-1)
@@ -173,6 +185,13 @@ for raw_file in deriv_path.glob("**/*_eeg.fif"):
 
     # Save the epochs
     out_fname = raw_file.with_stem(f"{raw_file.stem}_epo")
+    if args.autoreject:
+        if "_desc-fmriClean_" not in out_fname.name:
+            raise ValueError(f"Expected desc-fmriClean in {out_fname.name}")
+        out_fname = (
+            ar_deriv_path / out_fname.relative_to(deriv_path)
+        ).with_name(out_fname.name.replace("_desc-fmriClean_", "_desc-fmriCleanAR_"))
+        out_fname.parent.mkdir(parents=True, exist_ok=True)
     epochs.save(out_fname, overwrite=True)
 
 # %%

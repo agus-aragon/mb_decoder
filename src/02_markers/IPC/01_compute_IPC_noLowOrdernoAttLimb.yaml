@@ -1,0 +1,90 @@
+####
+# Same as 01_compute_IPC_GSR_noLowOrdernoAttLimb.yaml but WITHOUT global signal
+# regression (the no-GSR version of the Default + Cont model):
+#   - the mean signals of the SomMot, Vis, DorsAttn, Limbic and SalVentAttn
+#     networks are regressed out (with motion, WM/CSF and spikes) and their
+#     parcels are dropped
+#   - the whole-brain global signal is NOT regressed out (note: the removed
+#     networks are most of the cortical parcels, so regressing their means
+#     also removes part of the global signal)
+#   - IPC (0.01-0.04 Hz, order 2) on the remaining Schaefer100x7 parcels
+#     (Default + Cont)
+#
+# OUTPUT: junifer/IPCnoLowOrdernoAttLimbnoGSR/IPCnoLowOrdernoAttLimbnoGSR.hdf5
+#   -> python 02_join_IPC_events.py --data <derivatives> --marker noLowOrdernoAttLimbnoGSR
+#   -> features/IPCnoLowOrdernoAttLimbnoGSR.jay (--feature IPCnoLowOrdernoAttLimbnoGSR)
+# Execute as: junifer run 01_compute_IPC_noLowOrdernoAttLimb.yaml
+###
+
+workdir: /tmp
+with: juni_farm
+
+datagrabber:
+  kind: PatternDataGrabber
+  datadir: /data/project/mb_decoder/data/bids/mb_decoder
+  patterns:
+    BOLD:
+      pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_desc-preproc_bold.nii.gz"
+      space: "MNI152NLin2009cAsym"
+      mask:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_desc-brain_mask.nii.gz"
+        space: "MNI152NLin2009cAsym"
+      confounds:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_desc-confounds_timeseries.tsv"
+        format: "fmriprep"
+      reference:
+        pattern: "derivatives/fmriprep/{subject}/func/{subject}_task-{task}_space-MNI152NLin2009cAsym_res-2_boldref.nii.gz"
+    VBM_GM:
+      pattern: "derivatives/fmriprep/{subject}/anat/{subject}_space-MNI152NLin2009cAsym_res-2_label-GM_probseg.nii.gz"
+      space: "MNI152NLin2009cAsym"
+  replacements:
+    - subject
+    - task
+  types:
+    - BOLD
+    - VBM_GM
+
+markers:
+  - name: IPC_Schaefer
+    kind: InstantPhaseConnectivityRemoveNetworks 
+    parcellation:
+      - Schaefer100x7
+      # - TianxS1x3TxMNI6thgeneration
+    networks_to_remove: [SomMot, Vis, "DorsAttn", "Limbic", "SalVentAttn"] # keep only Default + Cont; subcortical is excluded from parcelation
+    highpass: 0.01              
+    lowpass: 0.04
+    order: 2
+    tr: 1.5                   
+    masks:                      
+      - compute_brain_mask:
+          threshold: 0.2
+          mask_type: gm
+          source: subject
+          
+    confound_removal:  
+      strategy:
+        motion: full
+        wm_csf: full
+      spike: 0.5
+      detrend: true
+      standardize: true
+      low_pass: 0.09
+      high_pass: 0.008
+
+    
+storage:
+  kind: HDF5FeatureStorage
+  uri: /data/project/mb_decoder/data/bids/mb_decoder/derivatives/junifer/IPCnoLowOrdernoAttLimbnoGSR/IPCnoLowOrdernoAttLimbnoGSR.hdf5 # TODO it is not collecting them
+
+
+queue:
+  jobname: MBDecoder_IPCnoLowOrdernoAttLimbnoGSR
+  kind: GNUParallelLocal
+  env:
+    kind: conda
+    name: junifer_env
+    shell: zsh
+  pre_run: |
+    source /data/project/tools/juseless_tools/afni_24.3.06/afni.sh
+    source /data/project/tools/juseless_tools/ants_2.5.0/ants.sh
+    source /data/project/tools/juseless_tools/fsl_6.0.4-patched2/fsl.sh

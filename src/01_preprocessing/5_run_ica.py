@@ -54,11 +54,16 @@ db_path = Path("/data/project/mb_decoder/data/bids/mb_decoder")
 deriv_path = db_path / "derivatives" / "eeg_cleaner"
 
 
+# Without --redo: every recording whose components are not selected yet.
+# With --redo sub-XXX:TASK ...: only those recordings (refit even if their
+# components were already selected).
 for epochs_fname in deriv_path.glob("**/*_eeg_epo.fif"):
     task = epochs_fname.name.split("_")[1].replace("task-", "")
     subject = epochs_fname.name.split("_")[0]
+    if redo and f"{subject}:{task}" not in redo:
+        continue
     selected = epochs_fname.name in cleaner.read_log(epochs_fname)["icas"]
-    if selected and f"{subject}:{task}" not in redo:
+    if selected and not redo:
         print(
             f"Skipping {subject} {task}: components already selected "
             f"(use --redo {subject}:{task})"

@@ -7,23 +7,36 @@
 # its subject folder on the server, and moves the uploaded files to
 # <download folder>/ica_json_uploaded so they are not sent twice.
 #
-# Usage: ./sync_ica_json.sh [-n] [ssh_host] [download_folder]
+# Usage: ./sync_ica_json.sh [-n] [-a] [ssh_host] [download_folder]
 #   -n               dry run: only print what would be done
+#   -a               autoreject pipeline: *_desc-fmriCleanAR_* files, uploaded
+#                    to derivatives/eeg_autoreject (default: the manual
+#                    pipeline, *_desc-fmriClean_* to derivatives/eeg_cleaner)
 #   ssh_host         default: kronos
 #   download_folder  default: ~/Downloads
 #
-# Afterwards, on the server run 7_extract_ica_json.sh and 8_apply_ica.py.
+# Afterwards, on the server run 7_extract_ica_json.sh and 8_apply_ica.py
+# (autoreject: eeg_autoreject/4_extract_ica_json.sh and
+# eeg_autoreject/5_apply_ica_autoreject.py).
 
 DRY=0
-if [ "$1" == "-n" ]; then
-    DRY=1
+DERIV=eeg_cleaner
+DESC=fmriClean
+while [ "$1" == "-n" ] || [ "$1" == "-a" ]; do
+    if [ "$1" == "-n" ]; then
+        DRY=1
+    else
+        DERIV=eeg_autoreject
+        DESC=fmriCleanAR
+    fi
     shift
-fi
+done
 HOST=${1:-kronos}
 DOWNLOADS=${2:-$HOME/Downloads}
-DEST=/data/project/mb_decoder/data/bids/mb_decoder/derivatives/eeg_cleaner
+DEST=/data/project/mb_decoder/data/bids/mb_decoder/derivatives/${DERIV}
 DONE_DIR="$DOWNLOADS/ica_json_uploaded"
-PATTERN='sub-[0-9]+_task-[A-Za-z0-9]+_desc-fmriClean_eeg_epo-ica'
+# the _eeg right after the desc keeps fmriClean from matching fmriCleanAR
+PATTERN="sub-[0-9]+_task-[A-Za-z0-9]+_desc-${DESC}_eeg_epo-ica"
 
 seen=" "
 # newest first, so for duplicates the most recent export is uploaded

@@ -14,6 +14,7 @@ import optuna
 import pandas as pd
 from sklearn.model_selection import (
     StratifiedGroupKFold,
+    check_cv,
     StratifiedKFold,
     TunedThresholdClassifierCV,
 )
@@ -172,6 +173,13 @@ valid_features = [  # TODO
     "IPCnoLowOrdernoGSR_SALVENTATTN",
     "IPCnoLowOrdernoGSR_INTERNETWORK",
     "IPCnoLowOrdernoGSR_ONLYCORTICALNETWORKS",
+    # Default + Cont only, without global signal regression
+    # (02_markers/IPC/01_compute_IPC_noLowOrdernoAttLimb.yaml)
+    "IPCnoLowOrdernoAttLimbnoGSR",
+    "IPCnoLowOrdernoAttLimbnoGSR_DEFAULT",
+    "IPCnoLowOrdernoAttLimbnoGSR_CONT",
+    "IPCnoLowOrdernoAttLimbnoGSR_INTERNETWORK",
+    "IPCnoLowOrdernoAttLimbnoGSR_ONLYCORTICALNETWORKS",
     "DISTANCES",
     "DISTANCES_distance",
     "DISTANCES_cluster_assignments",
@@ -267,6 +275,22 @@ graph_metrics = [
     "RICHCLUBWUP02K10",
 ]
 valid_features += graph_families
+# Distances to k-means centroids of ALL subjects (same script, DISTANCESALL*):
+# for the final model (--cv nosplit) only; in LOSO / kfold the centroids have
+# seen the test subjects.
+valid_features += [
+    f"DISTANCESALL{variant}"
+    for variant in ["", "gsr", "noHighOrder", "noLowOrder", "noLowOrdernoGSR",
+                    "noLowOrdernoAttLimb", "noLowOrdernoAttLimbnoGSR"]
+]
+# Fold-specific distances (02_markers/distances/03_compute_distances_loso.py):
+# one copy of every TR per LOSO fold (column fold_subject), with k-means
+# centroids fitted without the fold's held-out subject. Only with --cv loso.
+valid_features += [
+    f"DISTANCESLOSO{variant}"
+    for variant in ["", "gsr", "noHighOrder", "noLowOrder", "noLowOrdernoGSR",
+                    "noLowOrdernoAttLimb", "noLowOrdernoAttLimbnoGSR"]
+]
 valid_features += [
     f"{family}_{metric}"
     for family in graph_families
@@ -403,12 +427,23 @@ parser.add_argument(
     "still computed only on the TRs inside --window with a --target label.",
 )
 
+parser.add_argument(
+    "--n_jobs",
+    "--n-jobs",
+    type=int,
+    default=32,
+    help="Parallel worker processes of the slow models: the inner grid "
+    "search (e.g. gsxgbes) or, for --mil MISVM / miSVM, the outer CV folds. "
+    "Each worker holds its own copy of the data. Default: 32.",
+)
+
 args = parser.parse_args()
 
 N_REPEATS = 5
 N_SPLITS = 5
-# Parallel workers for the inner grid search of the slow models (eg., gsxgbes).
-N_JOBS_SEARCH = 32
+# Parallel workers for the inner grid search of the slow models (eg., gsxgbes)
+# and the outer folds of instance-space MIL (--n_jobs)
+N_JOBS_SEARCH = args.n_jobs
 DEBUG_N_SUBJECTS = 5
 DEBUG_N_OPTUNA_TRIALS = 3
 
@@ -571,6 +606,8 @@ TASK_COLS = [
     "rt_prompt",
     "response_arousal",
     "rt_arousal",
+    # fold-specific features (DISTANCESLOSO*): held-out subject of the fold
+    "fold_subject",
 ]
 
 df = None
@@ -637,6 +674,31 @@ if IS_DEBUG_TEST:
     df = df[df.index.get_level_values("subject").isin(debug_subjects)]
     logger.info(
         f"DEBUG: kept {DEBUG_N_SUBJECTS} subjects -> {df.shape[0]} rows"
+    )
+
+# Fold-specific features (DISTANCESLOSO*): every TR is there once per LOSO
+# fold (fold_subject = the fold's held-out subject). Fold s trains on the rows
+# with fold_subject == s of the other subjects and tests on the rows of s, so
+# the features of the fold never used the held-out subject. Other feature
+# families joined above are copied to every fold copy of the TR.
+FOLD_FEATURES = "fold_subject" in df.columns
+if FOLD_FEATURES:
+    fold_incompatible = {
+        "--cv loso": cv != "loso",
+        "--aggregate": bool(aggregate),
+        "--mil": bool(mil),
+    }
+    bad = [k for k, v in fold_incompatible.items() if v]
+    if bad:
+        raise_error(
+            f"Fold-specific features (fold_subject column) need --cv loso and "
+            f"cannot be used with --aggregate or --mil. Check: {bad}"
+        )
+    kept = df.index.get_level_values("subject").unique()
+    df = df[df["fold_subject"].isin(kept)]
+    logger.info(
+        f"Fold-specific features: {df['fold_subject'].nunique()} folds, "
+        f"{df.shape[0]} rows (each TR once per fold)"
     )
 ###################################################
 # Data filtering based on window and target classes
@@ -1123,6 +1185,7 @@ elif model_name == "linearsvm":
         C=0.01,
         dual=False,
         penalty="l1",
+        class_weight="balanced",
     )
 
 elif model_name == "gsrf":
@@ -1248,6 +1311,7 @@ elif model_name == "linearsvchc":
         name="linearsvcheuristicc",
         dual=False,
         penalty="l1",
+        class_weight="balanced",
     )
     n_jobs = 1
 
@@ -1645,7 +1709,31 @@ cv_splitter = None
 # labels (e.g. MS = Sensation + Thought) are stratified on 3 classes and the
 # folds don't match julearn's.
 y_bin = (df["response_prompt"] == pos_labels).astype(int).values
-if cv == "loso":
+if cv == "loso" and FOLD_FEATURES:
+    df = df.reset_index()
+    groups_col = "subject"
+    groups = df[groups_col].values
+    # One fold per held-out subject s: train = the other subjects' rows of
+    # fold s, test = the rows of s in fold s. Given to julearn as a list of
+    # (train, test) indices (sklearn's check_cv wraps it as a splitter).
+    fold_splits = []
+    for s in np.unique(groups):
+        in_fold = (df["fold_subject"] == s).to_numpy()
+        is_s = groups == s
+        fold_splits.append(
+            (np.flatnonzero(in_fold & ~is_s), np.flatnonzero(in_fold & is_s))
+        )
+    cv_splitter = check_cv(fold_splits)
+    # sklearn's wrapper of fixed splits doesn't request groups, so metadata
+    # routing refuses them (they are still needed by the inner grouped CVs).
+    # Request them as for kfold below; the fixed splits ignore them.
+    type(cv_splitter).__metadata_request__split = {"groups": True}
+    logger.info(
+        f"LOSO with fold-specific features: {len(fold_splits)} folds | "
+        f"train rows per fold: {fold_splits[0][0].size} | test rows of the "
+        f"first fold: {fold_splits[0][1].size}"
+    )
+elif cv == "loso":
     df = df.reset_index()
     groups_col = "subject"
     groups = df[groups_col].values
@@ -1757,7 +1845,9 @@ with (
         scoring=scoring,
         groups=groups_col,
         return_train_score=True,
-        return_estimator="all",
+        # fold-specific features: no final model (it would be fitted on all
+        # fold copies of every TR together)
+        return_estimator="cv" if FOLD_FEATURES else "all",
         return_inspector=True,
         search_params=search_params,
         n_jobs=cv_n_jobs,
@@ -1766,7 +1856,11 @@ with (
 ################################################
 # Export Model
 ################################################
-scores, model, inspector = out
+if FOLD_FEATURES:
+    scores, inspector = out
+    model = None
+else:
+    scores, model, inspector = out
 if search_params is not None:
     scores["best_params"] = [str(e.best_params_) for e in scores["estimator"]]
     for i_fold, e in enumerate(scores["estimator"]):
@@ -1815,7 +1909,8 @@ scores["mil"] = mil if mil else "None"
 
 logger.info(f"Scores shape: {scores.shape}")
 scores.to_csv(out_path / f"{filename_suffix}_scores.csv", sep=";")
-joblib.dump(model, out_path / f"{filename_suffix}_model.joblib")
+if model is not None:
+    joblib.dump(model, out_path / f"{filename_suffix}_model.joblib")
 
 logger.info("Predicting fold probabilities")
 # Collect every available output per sample: predicted label, class
@@ -1839,6 +1934,26 @@ try:
             # predict_proba, even when its model doesn't (e.g. xgb)
             continue
         target = t_df.pop("target")
+        if FOLD_FEATURES:
+            # an explicit split list gives one column per fold (fold{i}_p{j},
+            # NaN outside fold i); each row is tested in exactly one fold, so
+            # merge them into the usual repeat0_p{j} columns. Rows of the
+            # other subjects in fold s are only training rows: never tested,
+            # all NaN, dropped.
+            p_names = sorted({
+                c.split("_", 1)[1] for c in t_df.columns
+                if re.match(r"^fold\d+_", c)
+            })
+            merged = pd.DataFrame({
+                f"repeat0_{p}": t_df.filter(regex=rf"^fold\d+_{p}$")
+                .bfill(axis=1).iloc[:, 0]
+                for p in p_names
+            })
+            tested = merged.notna().any(axis=1)
+            if "index" in t_df.columns:
+                merged.insert(0, "index", t_df["index"])
+            t_df = merged[tested]
+            target = target[tested]
         t_df.columns = [f"{prefix}_{c}" for c in t_df.columns]
         fold_predictions.append(t_df)
     fold_predictions = pd.concat(fold_predictions, axis=1)
@@ -1870,7 +1985,9 @@ try:
         col = f"fold_repeat{i_repeat}"
         if col not in meta.columns:
             meta[col] = -1
-        meta.iloc[test_idx, meta.columns.get_loc(col)] = i_fold
+        # by label (= row position in df): with fold-specific features meta
+        # only has the tested rows
+        meta.loc[test_idx[np.isin(test_idx, meta.index)], col] = i_fold
     meta["fold"] = meta["fold_repeat0"]
     fold_predictions = meta.join(fold_predictions)
     fold_predictions.to_csv(
@@ -1902,6 +2019,10 @@ if FULL_RECORDING:
         t_full = df_full[
             df_full.index.get_level_values("subject").isin(test_subjects)
         ]
+        if FOLD_FEATURES:
+            # only the copy of each TR computed for this fold (features fitted
+            # without its held-out subject)
+            t_full = t_full[t_full["fold_subject"].isin(test_subjects)]
         # Instance-space MIL (MISVM / miSVM): the model returns the bag score
         # (max over its TRs) for every TR of a bag. Each TR is its own bag
         # here, so it gets its own instance score (the bags are only needed

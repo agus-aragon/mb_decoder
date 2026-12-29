@@ -9,16 +9,21 @@
 #   4. WORK_DIR: Temporary working directory                                    #
 #################################################################################
 
+# Usage: bash run_fmriprep.sh [BIDS_DIR] [OUTPUT_DIR] [TASKS]
+#   default: the mb_decoder dataset and its derivatives/fmriprep, all tasks
+#   TASKS: one task ("ES") or several, space-separated ("sleepiness rest")
+bids_root_dir="${1:-/data/project/mb_decoder/data/bids/mb_decoder}"
+output_dir="${2:-${bids_root_dir}/derivatives/fmriprep/}"
+task="${3:-}"   # optional: only preprocess these task(s), see TASKS above
+dataset=$(basename "$bids_root_dir")
+
 source "$HOME/miniforge3/etc/profile.d/conda.sh"
 conda activate mb_decoder
-SUBJECT="$1"
 
 export TEMPLATEFLOW_HOME="/data/project/mb_decoder/templateflow_cache"
 echo "Initializing script"
 export FREESURFER_HOME="/data/project/tools/juseless_tools/freesurfer_7.4.1"
 source $FREESURFER_HOME/freesurfer.sh
-bids_root_dir=/data/project/mb_decoder/data/bids/mb_decoder
-output_dir="${bids_root_dir}/derivatives/fmriprep/"
 export FSLOUTPUTTYPE=NIFTI
 cp ~/freesurfer_license.txt /tmp/freesurfer_license.txt
 export FSLDIR="/data/project/tools/juseless_tools/fsl_6.0.4-patched2"
@@ -28,8 +33,22 @@ source $ANTSPATH/ants.sh
 export AFNIDIR="/data/project/tools/juseless_tools/afni_24.3.06/afni"
 source $AFNIDIR/afni.sh
 export FS_LICENSE="/tmp/freesurfer_license.txt"
-BASE_WORK_DIR="/data/project/mb_decoder/work/fmriprep_work"
+BASE_WORK_DIR="/data/project/mb_decoder/work/fmriprep_work/${dataset}"
 mkdir -p "$BASE_WORK_DIR"
+
+# Task selection: one task -> --task-id; several -> a BIDS filter file, because
+# fMRIPrep's --task-id accepts a single task. No task -> all tasks.
+read -r -a tasks <<< "$task"
+task_args=""
+if [ "${#tasks[@]}" -eq 1 ]; then
+    task_args="--task-id ${tasks[0]}"
+elif [ "${#tasks[@]}" -gt 1 ]; then
+    bids_filter="${BASE_WORK_DIR}/bids_filter.json"
+    task_list=$(printf '"%s", ' "${tasks[@]}")
+    echo "{\"bold\": {\"task\": [${task_list%, }]}}" > "$bids_filter"
+    task_args="--bids-filter-file ${bids_filter}"
+fi
+echo "Task selection: ${task_args:-all tasks}"
 
 source /data/project/tools/juseless_tools/fmriprep_24.1.1/fmriprep.sh
 
@@ -55,6 +74,7 @@ run_subject () {
     fmriprep $bids_root_dir $output_dir \
         participant \
         --participant-label "$subj_id" \
+        ${task_args} \
         --fs-license-file "$FS_LICENSE" \
         --output-spaces MNI152NLin2009cAsym:res-2 T1w \
         --work-dir "$work_dir" \
@@ -78,7 +98,7 @@ run_subject () {
 }
 
 export -f run_subject
-export bids_root_dir output_dir FS_LICENSE BASE_WORK_DIR
+export bids_root_dir output_dir task task_args FS_LICENSE BASE_WORK_DIR
 
 for subj in $(ls $bids_root_dir | grep "^sub"); do
     ( run_subject "$subj" ) &

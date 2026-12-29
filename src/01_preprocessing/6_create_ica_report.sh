@@ -9,7 +9,9 @@ if [ $# -lt 1 ]; then
     echo "Missing argument: path to database"
     exit -1
 fi
-DERIV_PATH="${1}/derivatives/eeg_cleaner"
+# EEG_DERIV: derivatives folder (default eeg_cleaner; eeg_autoreject for the
+# autoreject pipeline, see eeg_autoreject/)
+DERIV_PATH="${1}/derivatives/${EEG_DERIV:-eeg_cleaner}"
 shift
 
 SUBJECTS=()
